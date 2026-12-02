@@ -7,20 +7,30 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-02
+
+Reads the motor state of ALPHA HWR pumps on older pump software, which answer it as version 2
+rather than 3. Thanks to [@rvdbijl](https://github.com/rvdbijl), who found the problem on their
+own pumps, worked out a fix in their fork, and recorded both versions from two of their
+ALPHA 15-58 pumps.
+
 ### Added
 
 - `ObjectSpec.compatible_versions` lists other versions an object comes in with the same
   layout, and `ObjectSpec.accepts_version()` checks one. `expect_object()` takes them as
   `compatible`, and `ObjectVersionError` names them in its message and as `compatible`.
 
+### Changed
+
+- The README names ble-bond as the Bluetooth layer, and lists the dependencies as they are.
+
 ### Fixed
 
 - An ALPHA HWR on older pump software (92601618V03.00) gave no measurements: it answers the
   motor state (87/69) as version 2, which was refused with `ObjectVersionError`. Version 2 has
   the same layout as version 3 and is now decoded the same way
-  ([ha-grundfos-ble#8](https://github.com/83noit/ha-grundfos-ble/issues/8)). Recordings of
-  both versions from two ALPHA 15-58 pumps, by [@rvdbijl](https://github.com/rvdbijl), ship
-  in `testdata/alpha_hwr`.
+  ([ha-grundfos-ble#8](https://github.com/83noit/ha-grundfos-ble/issues/8)). The recordings of
+  both versions are in `testdata/alpha_hwr`.
 - `ObjectVersionError` survives pickling; before, unpickling it raised `TypeError`.
 - `grundfos-ble probe` lists every version it accepts when it reports an unexpected one.
 
@@ -255,7 +265,8 @@ Beta, so Home Assistant can record a pump this library doesn't support yet.
 - `grundfos_ble.testing`: a replay transport, a file format for recorded frames, and the
   recorded ALPHA2 GO frames as `FIXTURES`.
 
-[Unreleased]: https://github.com/83noit/grundfos-ble/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/83noit/grundfos-ble/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/83noit/grundfos-ble/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/83noit/grundfos-ble/compare/v0.4.0...v0.5.0
 [0.5.0b2]: https://github.com/83noit/grundfos-ble/compare/v0.5.0b1...v0.5.0b2
 [0.5.0b1]: https://github.com/83noit/grundfos-ble/compare/v0.4.0...v0.5.0b1
