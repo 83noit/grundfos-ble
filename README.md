@@ -35,7 +35,8 @@ Use it at your own risk.
 - Reads the pump's Bluetooth advertisement (the short broadcast it keeps sending,
   under service UUID `0xFE5D`), including the flag that says someone just pressed its
   Bluetooth button.
-- Connects with bleak and bleak-retry-connector, pairs on every connection, and talks GENIbus
+- Connects through [ble-bond](https://github.com/83noit/ble-bond) (built on bleak and
+  bleak-retry-connector), pairs on every connection, and talks GENIbus
   over the pump's one GENI characteristic. It's been run through ESPHome Bluetooth proxies and,
   with the command line, from a Mac. On a local Linux (BlueZ) adapter it registers the pairing
   agent BlueZ needs when a new bond is expected (`BleTransport(..., pairing=True)`); nobody
@@ -61,8 +62,8 @@ Use it at your own risk.
 pip install grundfos-ble
 ```
 
-You need Python 3.13 or newer. It pulls in `bleak>=3.0.2` and `bleak-retry-connector>=4.7.1`
-(and `dbus-fast>=4` on Linux).
+You need Python 3.13 or newer. It pulls in `ble-bond>=1.0,<2` and `bleak>=3.0.2`; ble-bond
+brings `bleak-retry-connector` (and `dbus-fast` on Linux).
 
 ## Usage
 
