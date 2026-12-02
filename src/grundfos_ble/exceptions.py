@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 
 class GrundfosError(Exception):
     """Base class for every error raised by this library."""
@@ -49,15 +51,42 @@ class ObjectVersionError(ProtocolError):
     """
 
     def __init__(
-        self, object_type: int, expected: int, received: int, raw: bytes | None = None
+        self,
+        object_type: int,
+        expected: int,
+        received: int,
+        raw: bytes | None = None,
+        *,
+        compatible: tuple[int, ...] = (),
     ) -> None:
+        wanted = " or ".join(str(v) for v in (expected, *compatible))
         super().__init__(
-            f"object type {object_type} came back as version {received}, expected {expected}",
+            f"object type {object_type} came back as version {received}, expected {wanted}",
             raw,
         )
         self.object_type = object_type
         self.expected = expected
+        """The version the library's layout was written for."""
+        self.compatible = compatible
+        """Other versions the library also accepts with that layout."""
         self.received = received
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Pickle with the constructor's arguments (``args`` holds only the message)."""
+        return (
+            _rebuild_object_version_error,
+            (self.object_type, self.expected, self.received, self.raw, self.compatible),
+        )
+
+
+def _rebuild_object_version_error(
+    object_type: int,
+    expected: int,
+    received: int,
+    raw: bytes | None,
+    compatible: tuple[int, ...],
+) -> ObjectVersionError:
+    return ObjectVersionError(object_type, expected, received, raw, compatible=compatible)
 
 
 class NotSupported(GrundfosError):

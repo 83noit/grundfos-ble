@@ -1,10 +1,11 @@
 """APDU and class-10 object encoding against recorded frames."""
 
+import pickle
 import struct
 
 import pytest
 
-from grundfos_ble.exceptions import NackError, ObjectError, ProtocolError
+from grundfos_ble.exceptions import NackError, ObjectError, ObjectVersionError, ProtocolError
 from grundfos_ble.genibus.apdu import Ack, Apdu, DataClass, Operation
 from grundfos_ble.genibus.objects import (
     NAN,
@@ -84,6 +85,25 @@ def test_parse_measured_replies(measured_2026_11_09: list[Exchange]) -> None:
         expect_object([reply], 256, min_size=100)
     with pytest.raises(ProtocolError, match="no object"):
         expect_object([], 256)
+    with pytest.raises(ObjectVersionError, match=r"version 3, expected 2$"):
+        expect_object([reply], 256, version=2)
+    assert expect_object([reply], 256, version=2, compatible=(3,)) is reply
+    with pytest.raises(ObjectVersionError, match=r"version 3, expected 4 or 5$") as caught:
+        expect_object([reply], 256, version=4, compatible=[5])
+    assert caught.value.compatible == (5,)
+
+
+def test_object_version_error_pickles() -> None:
+    err = ObjectVersionError(256, 3, 1, b"\x24", compatible=(2,))
+    copy = pickle.loads(pickle.dumps(err))
+    assert (copy.object_type, copy.expected, copy.received, copy.raw, copy.compatible) == (
+        256,
+        3,
+        1,
+        b"\x24",
+        (2,),
+    )
+    assert str(copy) == str(err)
 
 
 def test_parse_get_reply_errors() -> None:

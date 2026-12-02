@@ -15,6 +15,7 @@ from grundfos_ble import (
     NotSupported,
     ObjectVersionError,
 )
+from grundfos_ble.genibus.apdu import Apdu
 from grundfos_ble.genibus.telegram import Telegram
 from grundfos_ble.registry.alpha2go import MOTOR_STATE
 from grundfos_ble.testing import FIXTURES, ReplayTransport, load_fixture
@@ -91,7 +92,6 @@ async def test_motor_state_v3() -> None:
     assert m.media_temperature_c is None
 
 
-@pytest.mark.xfail(raises=ObjectVersionError, strict=True, reason="87/69 v2 not accepted yet")
 async def test_motor_state_v2() -> None:
     m = await _measurements(MOTOR_V2)
     assert m.flow_m3h == pytest.approx(0.990, abs=0.001)
@@ -104,6 +104,20 @@ async def test_motor_state_v2() -> None:
     assert m.speed_rpm == pytest.approx(3521.8, abs=0.1)
     assert m.electronics_temperature_c is None
     assert m.media_temperature_c is None
+
+
+async def test_motor_state_v1_is_still_refused() -> None:
+    """Only versions whose layout has been seen are accepted."""
+    exchanges = load_fixture(MOTOR_V2)
+    motor = next(e for e in exchanges if "Motor state" in e.comment)
+    reply = bytearray(Telegram.decode(motor.reply).apdu.data)
+    reply[3] = 1  # version byte of the object header
+    motor.reply = Telegram.request(Apdu(10, 0, bytes(reply)), da=0xF8, sa=0xE7, sd=0x24).encode()
+    transport = ReplayTransport(exchanges)
+    await transport.connect()
+    with pytest.raises(ObjectVersionError, match="version 1, expected 3 or 2") as caught:
+        await GrundfosPump(transport, ALPHA_HWR).read_measurements()
+    assert (caught.value.expected, caught.value.compatible, caught.value.received) == (3, (2,), 1)
 
 
 @pytest.mark.parametrize("path", [MOTOR_V2, MOTOR_V3], ids=["v2", "v3"])

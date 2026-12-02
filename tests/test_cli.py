@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,6 +16,7 @@ from grundfos_ble import cli
 from grundfos_ble.exceptions import NotSupported
 from grundfos_ble.genibus.apdu import Apdu
 from grundfos_ble.genibus.telegram import Telegram
+from grundfos_ble.registry import alpha2go
 from grundfos_ble.testing import FIXTURES, Exchange, ReplayTransport, load_fixture
 
 ADDRESS = "AA:BB:CC:DD:EE:FF"
@@ -102,6 +104,20 @@ def test_probe_reports_versions(pump: Any, capsys: pytest.CaptureFixture[str]) -
     out = capsys.readouterr().out
     assert "statistics           93/1     supported version 2" in out
     assert "expects" not in out
+
+
+def test_probe_names_every_accepted_version(
+    pump: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Statistics answers version 2: one spec refuses it, the other accepts it as compatible."""
+    refusing = replace(alpha2go.STATISTICS, version=3, compatible_versions=(1,))
+    accepting = replace(alpha2go.STATISTICS, version=1, compatible_versions=(2,))
+    monkeypatch.setattr(cli.alpha2go, "OPTIONAL_OBJECTS", (refusing,))
+    assert cli.main(["probe", ADDRESS]) == 0
+    assert "version 2 (library expects 3 or 1)" in capsys.readouterr().out
+    monkeypatch.setattr(cli.alpha2go, "OPTIONAL_OBJECTS", (accepting,))
+    assert cli.main(["probe", ADDRESS]) == 0
+    assert "expects" not in capsys.readouterr().out
 
 
 def test_get_one_object(pump: Any, capsys: pytest.CaptureFixture[str]) -> None:

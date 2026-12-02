@@ -591,3 +591,11 @@ def test_autoadapt_has_no_user_setpoint() -> None:
     assert ControlMode.PP_AUTOADAPT not in alpha2go.USER_SETPOINTS
     assert ControlMode.CP_AUTOADAPT not in alpha2go.USER_SETPOINTS
     assert ControlMode.CP_AUTOADAPT in alpha2go.FACTORY_LIMITS
+
+
+def test_accepts_version() -> None:
+    assert alpha2go.MOTOR_STATE.accepts_version(3)
+    assert alpha2go.MOTOR_STATE.accepts_version(2)
+    assert not alpha2go.MOTOR_STATE.accepts_version(4)
+    assert not alpha2go.ALARMS.accepts_version(2)
+    assert ObjectSpec("x", ObjectRef(1, 1), None, "any").accepts_version(9)

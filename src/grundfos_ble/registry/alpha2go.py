@@ -315,6 +315,9 @@ MOTOR_STATE = ObjectSpec(
     ref=ObjectRef(87, 69),
     type=TYPE_MOTOR_STATE,
     version=3,
+    # An ALPHA HWR on pump software V03.00 answers version 2 with the same 41-byte layout;
+    # V04.02 answers 3 (ha-grundfos-ble#8).
+    compatible_versions=(2,),
     min_size=24,
     description="Electrical values, speed and electronics temperature",
     verified=Verified.MEASURED,
@@ -713,7 +716,9 @@ It reuses the ALPHA2 GO objects, whose type and version alpha-hwr's bench notes 
 this pump (565 v2, 256 v3, 534 v2, 570 v1, 303 v1, 301 v1). A recording from an ALPHA 15-58F
 (``testdata/alpha_hwr``) matches the Grundfos GO app's readings, with the GO's head factor;
 it has no AutoNight and leaves the electronics temperature (87/69 @32) at zero bytes. Its own
-temperature-range mode (27) keeps its setpoint in an object this library does not read.
+temperature-range mode (27) keeps its setpoint in an object this library does not read. Older
+pump software (V03.00) answers the motor state as version 2 with the v3 layout
+(``testdata/alpha_hwr/motor-v2-*``), which :data:`MOTOR_STATE` accepts.
 """
 
 PROFILES: tuple[Profile, ...] = (ALPHA2_GO, ALPHA_HWR)

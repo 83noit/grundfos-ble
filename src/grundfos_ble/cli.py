@@ -253,8 +253,9 @@ async def _probe(args: argparse.Namespace) -> int:
             else "unknown"
         )
         line = f"{spec.key:<20} {spec.ref!s:<8} {verdict:<9} version {version}"
-        if spec.version is not None and version not in ("-", str(spec.version)):
-            line += f" (library expects {spec.version})"
+        if version != "-" and not spec.accepts_version(int(version)):
+            wanted = " or ".join(str(v) for v in (spec.version, *spec.compatible_versions))
+            line += f" (library expects {wanted})"
         print(line)
         if raw is not None and args.raw:
             print(f"    {raw.hex(' ')}")

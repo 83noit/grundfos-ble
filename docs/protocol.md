@@ -20,7 +20,9 @@ The objects the library reads or writes are defined, with the same tags, in
 The ALPHA HWR (family 52 type 7) answers the same objects, with the same types and versions. A
 recording from an ALPHA 15-58F (`testdata/alpha_hwr`) matched what the Grundfos GO app showed,
 except that it leaves the electronics temperature at zero bytes and turns down AutoNight
-(90/8). The tags below still describe the ALPHA2 GO.
+(90/8). Older ALPHA HWR software answers the motor state (87/69) as version 2 rather than 3,
+with the same layout (see [ALPHA HWR motor-state versions](#alpha-hwr-motor-state-versions)).
+The tags below still describe the ALPHA2 GO.
 
 ## Transport
 
@@ -77,7 +79,7 @@ stored"), and `FF C0 00 00` is NaN.
 | Object | Type | Layout | Status |
 |---|---|---|---|
 | 93/290 process values | 565 v2, 36 B | flow m³/s @0, Δp Pa @4, N/A @8 @12, media °C @16, ΔT @20, flow m³/h @24, head m @28, "kv" @32 | measured (temps N/A on a heating pump) |
-| 87/69 motor state | 256 v3, 41 B | grid V @0, DC-link V @4, A @8, W @12, W @16 (shaft?), rpm @20, NaN @24 @28, electronics °C @32 | measured; @16/@32 meaning unconfirmed |
+| 87/69 motor state | 256 v3 (v2 on older ALPHA HWR software, same layout), 41 B | grid V @0, DC-link V @4, A @8, W @12, W @16 (shaft?), rpm @20, NaN @24 @28, electronics °C @32 | measured (v2 answered); @16/@32 meaning unconfirmed |
 | 86/8 realised operation | 303, 7 B | source u8, operation mode u8, control mode u8, setpoint f32 (Pa / rpm / m³/s) | captured; answered on the ALPHA2 GO |
 | 86/6 local request, 86/10 control-mode request (RW) | 303 | same; SET 86/10 as `00 06 mode 7F FF FF FF` | captured |
 | 86/13,15,17,19,21,39 factory limits | 301, 28 B | default, min, max, resulting min, Kp, Ti, Td | captured |
@@ -109,9 +111,30 @@ E3 → 4/72/76/85/132, E4 → 57, E9 → 25.
 On 2026-11-07 the pump's display showed 1.4 m³/h, 0.1 m, 4 W and 1640 rpm. The frames are in
 `src/grundfos_ble/testdata/alpha2go/`.
 
+## ALPHA HWR motor-state versions
+
+Two ALPHA 15-58 165 GF 9H XT pumps (family 52 type 7) of one owner, recorded on 2026-12-02
+(`src/grundfos_ble/testdata/alpha_hwr/motor-v2-2026-12-02.hex` and `motor-v3-…`). Both report
+BLE software 92811431V06.00.01.00001; the pump software differs, and with it the version of
+87/69:
+
+| Pump software | 87/69 | Flow | Head | Grid | DC-link | Current | Power | @16 | Speed | @32 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 92601618V03.00.00.00695 | v2, 41 B | 0.990 m³/h | 2.61 m | 117.1 V | 164.6 V | 0.192 A | 16.5 W | 17.2 W | 3522 rpm | zero bytes |
+| 92601618V04.02.01.02539 | v3, 41 B | 0.906 m³/h | 3.83 m | 116.4 V | 162.4 V | 0.238 A | 24.2 W | 24.0 W | 4162 rpm | zero bytes |
+
+The two versions have the same size, and every v3 field reads as a plausible value at the same
+offset in v2: the DC-link voltage is the rectified grid voltage (× √2 within 2 %), the power
+factor (W ÷ V·A) is 0.73 and 0.87, @16 sits within 1 W of @12, and @24 to @40 are byte for
+byte the same in both (NaN, NaN, zero bytes, `01 00 00 00 00`). The library therefore decodes
+v2 with the v3 layout. Nobody has compared the v2 values with the GO app or the pump's display
+yet, so treat v2 as **answered**, not measured. Any other version is still refused with
+`ObjectVersionError`. The process values (93/290) are v2 on both pumps.
+
 ## Open questions
 
 - What 93/290 @8, @12 and @32, and 87/69 @16, @24 and @28 mean on the ALPHA2 GO.
+- What changed between 87/69 v2 and v3: nothing visible in the data.
 - Which sensor 87/69 @32 reads: it doesn't match the PCB temperature in 93/300 (42 °C against
   37 °C).
 - What the alarm objects look like while a fault is active.

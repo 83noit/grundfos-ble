@@ -94,6 +94,12 @@ class ObjectSpec:
     """Bytes the object's data starts with (a limiter's id), telling it from a sibling object
     of the same type; a reply whose data starts otherwise is not this object's."""
     fields: tuple[Field, ...] = field(default_factory=tuple)
+    compatible_versions: tuple[int, ...] = ()
+    """Other versions seen with this same layout, accepted and decoded as ``version`` is."""
+
+    def accepts_version(self, version: int) -> bool:
+        """Return True when a reply of ``version`` can be decoded by this layout."""
+        return self.version is None or version in (self.version, *self.compatible_versions)
 
     def decode(self, data: bytes) -> dict[str, Value]:
         """Decode every field present in ``data``."""

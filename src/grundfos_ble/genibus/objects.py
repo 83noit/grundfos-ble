@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 import struct
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from enum import IntEnum
 
@@ -149,12 +149,14 @@ def expect_object(
     *,
     min_size: int = 0,
     version: int | None = None,
+    compatible: Collection[int] = (),
     raw: bytes | None = None,
 ) -> ObjectReply:
     """Return the first reply, checking its type, version and size; raise on a bad status.
 
-    A different ``version`` raises :class:`ObjectVersionError`: the layout may have changed
-    with it, so decoding the data by the known layout could give wrong values.
+    A version other than ``version`` or one of ``compatible`` raises
+    :class:`ObjectVersionError`: the layout may have changed with it, so decoding the data by
+    the known layout could give wrong values.
     """
     for reply in replies:
         if not reply.ok:
@@ -163,8 +165,10 @@ def expect_object(
             raise ProtocolError(
                 f"expected object type {expected_type}, pump sent type {reply.header.type}", raw
             )
-        if version is not None and reply.header.version != version:
-            raise ObjectVersionError(expected_type, version, reply.header.version, raw)
+        if version is not None and reply.header.version not in (version, *compatible):
+            raise ObjectVersionError(
+                expected_type, version, reply.header.version, raw, compatible=tuple(compatible)
+            )
         if len(reply.data) < min_size:
             raise ProtocolError(
                 f"object type {expected_type} has {len(reply.data)} bytes, need {min_size}", raw

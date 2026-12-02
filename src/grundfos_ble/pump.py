@@ -560,7 +560,12 @@ def _check_object(
     """Return the object a GET for ``spec`` answered, checking status, type, version and size."""
     if spec.type is not None:
         reply = objects.expect_object(
-            replies, spec.type, min_size=spec.min_size, version=spec.version, raw=raw
+            replies,
+            spec.type,
+            min_size=spec.min_size,
+            version=spec.version,
+            compatible=spec.compatible_versions,
+            raw=raw,
         )
     else:
         reply = _first_ok(replies, spec, raw)
