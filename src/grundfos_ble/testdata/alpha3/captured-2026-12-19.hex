@@ -1,0 +1,176 @@
+# Recorded from an ALPHA3 25-40 180 (family 52, type 1; pump software V01.00.06.00429, BLE
+# V03.00.02.00001) on 2026-12-19 by Home Assistant (ha-grundfos-ble 0.5.0b2), by atefcoco
+# (ha-grundfos-ble#13). One whole frame per '<' line. State: AUTOADAPT underfloor, no alarms. About
+# twenty minutes later the GO app showed 0.1 m3/h, 1.2 m, 2384 rpm, 4 W, 194 kWh, 27386 h.
+
+# identity 2/148-150
+> 27 07 e7 f8 02 03 94 95 96 eb 47
+< 24 07 f8 e7 02 03 34 01 00 03 9e
+
+# string 1 (product_name)
+> 27 05 e7 f8 07 01 01 52 38
+< 24 15 f8 e7 07 11 41 4c 50 48 41 33 20 32 35 2d 34 30 20 31 38 30 00 ae f2
+
+# string 8 (product_number)
+> 27 05 e7 f8 07 01 08 c3 11
+< 24 0d f8 e7 07 09 39 39 33 37 31 39 32 36 00 cb 6b
+
+# string 19 (model)
+> 27 05 e7 f8 07 01 13 60 4b
+< 24 14 f8 e7 07 10 34 6d 20 47 53 43 20 41 4c 50 48 41 33 20 42 00 89 1a
+
+# string 50 (software_version)
+> 27 05 e7 f8 07 01 32 54 08
+< 24 1c f8 e7 07 18 39 39 33 36 35 30 35 32 56 30 31 2e 30 30 2e 30 36 2e 30 30 34 32 39 00 58 30
+
+# string 58 (ble_software_version)
+> 27 05 e7 f8 07 01 3a d5 00
+< 24 1c f8 e7 07 18 39 39 33 36 35 30 36 38 56 30 33 2e 30 30 2e 30 32 2e 30 30 30 30 31 00 2a 01
+
+# process_values 93/290
+> 27 07 e7 f8 0a 03 5d 01 22 62 7c
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# alpha3_process_values 93/289
+> 27 07 e7 f8 0a 03 5d 01 21 52 1f
+< 24 23 f8 e7 0a 1f 00 01 30 01 00 00 18 37 87 d3 a2 46 39 48 18 7f ff ff ff 7f ff ff ff 42 2b 41 b2 7f ff ff ff 45 57
+
+# motor_state 87/69
+> 27 07 e7 f8 0a 03 57 00 45 8a cd
+< 24 30 f8 e7 0a 2c 00 01 00 01 00 00 25 43 5b 55 3a 43 9b 17 80 3c b7 a0 00 40 7f 90 00 40 7b 44 80 45 17 36 8c ff c0 00 00 42 30 00 00 42 04 00 00 00 8f dd
+
+# operation 86/8
+> 27 07 e7 f8 0a 03 56 00 08 24 94
+< 24 12 f8 e7 0a 0e 00 01 2f 01 00 00 07 01 00 0e 46 39 74 e2 07 09
+
+# local_request 86/6
+> 27 07 e7 f8 0a 03 56 00 06 c5 5a
+< 24 12 f8 e7 0a 0e 00 01 2f 01 00 00 07 00 00 0e 46 3a 3a 5b fe 09
+
+# control_mode_request 86/10
+> 27 07 e7 f8 0a 03 56 00 0a 04 d6
+< 24 12 f8 e7 0a 0e 00 01 2f 01 00 00 07 00 06 0e 7f ff ff ff 7d be
+
+# alarms 88/0
+> 27 07 e7 f8 0a 03 58 00 00 be 9d
+< 24 0d f8 e7 0a 09 00 00 e9 01 00 00 02 00 00 ca 1a
+
+# warnings 88/11
+> 27 07 e7 f8 0a 03 58 00 0b 0f f6
+< 24 0d f8 e7 0a 09 00 00 e9 01 00 00 02 00 00 ca 1a
+
+# statistics 93/1
+> 27 07 e7 f8 0a 03 5d 00 01 45 4c
+< 24 27 f8 e7 0a 23 00 00 f8 02 00 00 1c 00 00 05 df 00 01 00 01 05 e0 59 bb 00 00 07 4e 00 00 07 4e 00 00 05 d8 05 e0 5b e6 d4 f9
+
+# energy 87/1
+> 27 07 e7 f8 0a 03 57 00 01 82 8d
+< 24 25 f8 e7 0a 21 00 00 e8 01 00 00 1a 41 c4 d6 ef 5f d0 30 c0 40 7f 90 00 00 01 40 7f 90 00 41 c4 d6 ef 5f d0 30 c0 85 d7
+
+# temperatures 93/300
+> 27 07 e7 f8 0a 03 5d 01 2c 83 b2
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# autonight 90/8
+> 27 07 e7 f8 0a 03 5a 00 08 51 f5
+< 24 0c f8 e7 0a 08 00 01 4d 01 00 00 01 00 1a 69
+
+# factory_constant_curve 86/13
+> 27 07 e7 f8 0a 03 56 00 0d 74 31
+< 24 27 f8 e7 0a 23 00 01 2d 01 00 00 1c 45 41 c0 00 44 ed 80 00 45 87 f0 00 c5 87 f0 00 3f 80 00 00 3f 80 00 00 3f 80 00 00 7e 01
+
+# factory_constant_pressure 86/15
+> 27 07 e7 f8 0a 03 56 00 0f 54 73
+< 24 27 f8 e7 0a 23 00 01 2d 01 00 00 1c 46 a0 d8 cd 46 19 30 00 46 e5 c8 00 46 19 30 00 3d cc cc cd 3f 73 33 33 3f 80 00 00 e7 44
+
+# factory_proportional_pressure 86/17
+> 27 07 e7 f8 0a 03 56 00 11 a7 8c
+< 24 27 f8 e7 0a 23 00 01 2d 01 00 00 1c 46 b7 d3 33 46 75 19 9a 46 e5 c8 00 46 19 30 00 3d cc cc cd 3f 73 33 33 3f 80 00 00 a9 51
+
+# factory_pp_autoadapt 86/19
+> 27 07 e7 f8 0a 03 56 00 13 87 ce
+< 24 27 f8 e7 0a 23 00 01 2d 01 00 00 1c 46 b7 d3 33 46 75 19 9a 46 e5 c8 00 46 19 30 00 3d cc cc cd 3f 73 33 33 3f 80 00 00 a9 51
+
+# factory_cp_autoadapt 86/21
+> 27 07 e7 f8 0a 03 56 00 15 e7 08
+< 24 27 f8 e7 0a 23 00 01 2d 01 00 00 1c 46 a0 d8 cd 46 19 30 00 46 e5 c8 00 46 19 30 00 3d cc cc cd 3f 73 33 33 3f 80 00 00 e7 44
+
+# factory_constant_flow 86/39
+> 27 07 e7 f8 0a 03 56 00 27 f1 19
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# setpoint_constant_curve 86/14
+> 27 07 e7 f8 0a 03 56 00 0e 44 52
+< 24 1d f8 e7 0a 19 00 01 2e 01 00 00 12 00 ff 45 41 c0 00 3f 80 00 00 3f 80 00 00 3f 80 00 00 db a3
+
+# setpoint_constant_pressure 86/16
+> 27 07 e7 f8 0a 03 56 00 10 b7 ad
+< 24 1d f8 e7 0a 19 00 01 2e 01 00 00 12 00 04 46 e5 c8 00 3f 00 00 00 41 00 00 00 00 00 00 00 59 1b
+
+# setpoint_proportional_pressure 86/18
+> 27 07 e7 f8 0a 03 56 00 12 97 ef
+< 24 1d f8 e7 0a 19 00 01 2e 01 00 00 12 00 04 46 d9 86 9a 3f 00 00 00 41 00 00 00 00 00 00 00 df 49
+
+# setpoint_constant_flow 86/40
+> 27 07 e7 f8 0a 03 56 00 28 00 f6
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# panel_setting 86/350
+> 27 07 e7 f8 0a 03 56 01 5e 2d 96
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# panel_preset_0 86/351
+> 27 07 e7 f8 0a 03 56 01 5f 3d b7
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# panel_preset_1 86/352
+> 27 07 e7 f8 0a 03 56 01 60 fa 0b
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# panel_preset_2 86/353
+> 27 07 e7 f8 0a 03 56 01 61 ea 2a
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# panel_preset_3 86/354
+> 27 07 e7 f8 0a 03 56 01 62 da 49
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# panel_preset_4 86/355
+> 27 07 e7 f8 0a 03 56 01 63 ca 68
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# panel_preset_5 86/356
+> 27 07 e7 f8 0a 03 56 01 64 ba 8f
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# panel_preset_6 86/357
+> 27 07 e7 f8 0a 03 56 01 65 aa ae
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# panel_preset_7 86/358
+> 27 07 e7 f8 0a 03 56 01 66 9a cd
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# panel_preset_8 86/359
+> 27 07 e7 f8 0a 03 56 01 67 8a ec
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# max_flow_limiter 86/600
+> 27 07 e7 f8 0a 03 56 02 58 18 03
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# min_flow_limiter 86/601
+> 27 07 e7 f8 0a 03 56 02 59 08 22
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# max_flow_limiter_range 86/620
+> 27 07 e7 f8 0a 03 56 02 6c 6e d4
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# min_flow_limiter_range 86/621
+> 27 07 e7 f8 0a 03 56 02 6d 7e f5
+< 24 05 f8 e7 0a 01 04 ee 26
+
+# pp_curve 90/4
+> 27 07 e7 f8 0a 03 5a 00 04 90 79
+< 24 24 f8 e7 0a 20 00 01 1e 01 00 00 19 00 3f 00 00 00 00 00 00 00 3a 82 49 1b b3 1e 0e 07 2a c8 69 02 3f 80 00 00 82 31

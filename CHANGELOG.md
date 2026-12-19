@@ -7,6 +7,12 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
+### Added
+
+- The recording of an ALPHA3 25-40 180 in `testdata/alpha3`, checked against the Grundfos GO
+  app, with tests replaying it (thanks to [@atefcoco](https://github.com/atefcoco),
+  ha-grundfos-ble#13).
+
 ## [0.7.0b2] - 2026-12-19
 
 Beta: reads the ALPHA3 (family 52, type 1).
