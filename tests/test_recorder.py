@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import pytest
 
-from grundfos_ble.capture import Recorder, record_capture
-from grundfos_ble.exceptions import NotSupported
+from grundfos_ble.capture import (
+    COLLECTION_OBJECTS,
+    Recorder,
+    read_identity,
+    read_objects,
+    record_capture,
+)
+from grundfos_ble.exceptions import ConnectionLost, NotSupported
 from grundfos_ble.genibus.apdu import Apdu
 from grundfos_ble.genibus.telegram import Telegram
 from grundfos_ble.pump import GrundfosPump
@@ -95,3 +101,65 @@ async def test_requests_made_while_not_recording_are_not_kept() -> None:
 async def test_the_recorder_never_writes() -> None:
     with pytest.raises(NotSupported):
         await (await _recorder()).send(Telegram.request(Apdu(3, 2, b"\x05")))
+
+
+def _object(ref: tuple[int, int], status: int, type_: int, data: bytes = b"") -> Exchange:
+    """A class-10 GET of ``ref`` and a reply carrying one object (status, type, version 1)."""
+    request = Telegram.request(Apdu(10, 0, bytes((ref[0],)) + ref[1].to_bytes(2, "big")))
+    head = bytes((status,)) + type_.to_bytes(2, "big") + b"\x01" + len(data).to_bytes(3, "big")
+    reply = Telegram(0x24, 0xF8, 0xE7, (Apdu(10, 0, head + data),))
+    return Exchange(request.encode(), reply.encode())
+
+
+ALPHA3_IDENTITY = Exchange(
+    Telegram.request(Apdu(2, 0, bytes((148, 149, 150)))).encode(),
+    Telegram(0x24, 0xF8, 0xE7, (Apdu(2, 0, b"\x34\x01\x00"),)).encode(),
+)
+ALPHA3_OBJECTS = [
+    _object((93, 290), 4, 0),  # not available on an ALPHA3
+    _object((93, 289), 0, 304, bytes(24)),
+    _object((87, 69), 0, 256, bytes(37)),
+    _object((86, 8), 0, 303, bytes.fromhex("01 00 02 45 78 70 00")),
+    _object((88, 0), 0, 233, b"\x00\x00"),  # the ALPHA2 GO answers type 570 here
+]
+
+
+async def test_a_pump_with_no_profile_is_asked_every_object_whatever_type_it_answers() -> None:
+    transport = ReplayTransport([ALPHA3_IDENTITY, *STRINGS, *ALPHA3_OBJECTS])
+    recorder = Recorder(transport)
+    await recorder.connect()
+    capture = await record_capture(GrundfosPump(recorder), recorder)
+
+    assert capture.identity.profile is None
+    assert capture.probe is None
+    answered = capture.readings["answered"]
+    assert answered == ["alpha3_process_values", "motor_state", "operation", "alarms"]
+    errors = capture.readings["errors"]
+    assert errors["process_values"].startswith("NotSupported")
+    # Each silent object closed the link and the capture went on, on a new one; an answer (the
+    # alarms) restarts the count, and three silent objects in a row end the capture.
+    for key in ("local_request", "control_mode_request", "warnings", "statistics", "energy"):
+        assert errors[key].startswith("RequestTimeout")
+    assert errors["temperatures"] == "not asked: 3 objects in a row went unanswered"
+    assert set(answered) | set(errors) == {spec.key for spec in COLLECTION_OBJECTS}
+    assert transport.connects == 1 + 4  # no new link after the third silent one in a row
+    labels = [label for label, _, _ in capture.exchanges]
+    assert "alarms 88/0" in labels
+    assert "alpha3_process_values 93/289" in labels
+
+
+async def test_a_lost_link_that_cannot_be_restored_notes_the_rest_as_not_asked() -> None:
+    class ConnectsOnce(ReplayTransport):
+        async def connect(self) -> None:
+            if self.connects:
+                raise ConnectionLost("gone")
+            await ReplayTransport.connect(self)
+
+    recorder = Recorder(ConnectsOnce([ALPHA3_IDENTITY, *STRINGS, *ALPHA3_OBJECTS]))
+    await recorder.connect()
+    pump = GrundfosPump(recorder)
+    await read_identity(pump, recorder)
+    readings = await read_objects(pump, recorder, COLLECTION_OBJECTS[:6])
+    assert readings["answered"] == ["alpha3_process_values", "motor_state", "operation"]
+    assert readings["errors"]["local_request"].startswith("RequestTimeout")
+    assert readings["errors"]["control_mode_request"].startswith("not asked: ConnectionLost")

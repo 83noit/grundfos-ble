@@ -7,6 +7,22 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
+### Added
+
+- `capture.COLLECTION_OBJECTS` and `capture.read_objects()`: every object the library knows
+  (the ALPHA2 GO's, plus the ALPHA3's flow and pressure object 93/289), asked once each and kept
+  whatever type, version or size the pump answers with. A link lost to a silent object is
+  brought up again and the rest are still asked, until three in a row go unanswered
+  (`capture.MAX_SILENT_IN_A_ROW`).
+
+### Fixed
+
+- A capture of a pump with no profile, such as an ALPHA3 (family 52, type 1), stopped after the
+  operation state and held almost nothing. Such a pump keeps some known objects under another
+  type (the ALPHA3 answers the alarms, 88/0, as type 233 rather than 570), which the typed reads
+  took for a stray frame; the request timed out and closed the link. `record_capture()` now asks
+  such a pump `COLLECTION_OBJECTS` instead of the typed reads, and no longer probes it.
+
 ## [0.6.0] - 2026-12-02
 
 Reads the motor state of ALPHA HWR pumps on older pump software, which answer it as version 2

@@ -3,6 +3,9 @@
 A :class:`Recorder` wraps a transport and keeps every request with its reply. On top of it,
 :func:`record_capture` reads the identity, every known object and the capability probe once,
 and returns a :class:`Capture` that renders in the fixture format of :mod:`grundfos_ble.testing`.
+For a pump with no profile it asks :data:`COLLECTION_OBJECTS` instead, keeping whatever each one
+answers: such a pump may keep a known object under another type, which a typed read would
+take for a stray frame and wait out.
 The command line's ``capture`` and Home Assistant's diagnostics both use it, so a pump this
 library does not support yet can still be described by the people who own one.
 
@@ -12,13 +15,16 @@ Nothing here writes to the pump: :meth:`Recorder.send` refuses.
 from __future__ import annotations
 
 import time
-from collections.abc import Awaitable, Callable
-from dataclasses import asdict, dataclass, field, is_dataclass
-from typing import TYPE_CHECKING, Any
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import asdict, dataclass, field, is_dataclass, replace
+from typing import TYPE_CHECKING, Any, Final
 
-from grundfos_ble.exceptions import GrundfosError, NotSupported
+from grundfos_ble.exceptions import GrundfosConnectionError, GrundfosError, NotSupported
+from grundfos_ble.genibus.objects import ObjectRef
 from grundfos_ble.pump import GrundfosPump, Identity, ProbeResult
+from grundfos_ble.registry import alpha2go
 from grundfos_ble.registry.alpha2go import StringId
+from grundfos_ble.registry.base import ObjectSpec, Verified
 
 if TYPE_CHECKING:
     from collections import deque
@@ -41,6 +47,64 @@ IDENTITY_STRINGS = (
 PRIVATE_STRINGS = frozenset({StringId.SERIAL_NUMBER, StringId.PRODUCTION_CODE, StringId.UNIT_NAME})
 """Strings left out while ``private`` is True: the serial, the production code and the name the
 owner gave the pump. That is the default, so a capture can be shared as it is."""
+
+
+def _any_type(spec: ObjectSpec) -> ObjectSpec:
+    """Return ``spec`` accepting a reply of any type, version, size and leading bytes."""
+    return replace(spec, type=None, version=None, min_size=0, leading=b"", fields=())
+
+
+_ALPHA3_PROCESS_VALUES = ObjectSpec(
+    key="alpha3_process_values",
+    ref=ObjectRef(93, 289),
+    type=None,
+    description="Flow and differential pressure on an ALPHA3 (type 304 v1, 24 bytes)",
+    verified=Verified.UNKNOWN,
+    source="ha-grundfos-ble#9, one ALPHA3 25-60 180 (family 52, type 1)",
+)
+"""An ALPHA3 keeps flow and pressure here and answers 93/290 with status 4 (not available)."""
+
+_FIRST = (
+    alpha2go.PROCESS_VALUES,
+    _ALPHA3_PROCESS_VALUES,
+    alpha2go.MOTOR_STATE,
+    alpha2go.OPERATION,
+    alpha2go.LOCAL_REQUEST,
+    alpha2go.CONTROL_MODE_REQUEST,
+    alpha2go.ALARMS,
+    alpha2go.WARNINGS,
+    alpha2go.STATISTICS,
+    alpha2go.ENERGY,
+    alpha2go.TEMPERATURES,
+    alpha2go.AUTONIGHT,
+)
+
+COLLECTION_OBJECTS: tuple[ObjectSpec, ...] = tuple(
+    _any_type(spec)
+    for spec in (
+        *_FIRST,
+        *(s for s in alpha2go.ALPHA2_GO.objects.values() if s.ref not in {f.ref for f in _FIRST}),
+    )
+)
+"""Every object a capture asks a pump with no profile, readings first: the ALPHA2 GO's objects
+and the ALPHA3's own process values, each accepting any type.
+
+A pump answers one GET in about a tenth of a second, so the list takes a few seconds. A silent
+object costs far more: the request timeout (10 s) and a new link (up to two 10 s attempts), so
+two of them early in the list can push the rest past Home Assistant's one-minute capture.
+:data:`MAX_SILENT_IN_A_ROW` bounds a pump that has stopped answering altogether.
+
+Any type means any reply: a stray class-10 frame arriving during a GET would be recorded under
+that object's label, and a repeated reply would shift every later label by one (the genuine
+reply then answers the next GET, and nothing times out to resynchronise). Neither has been seen
+on these pumps, a late reply cannot happen (a timeout closes the link), and every recorded reply
+keeps its type header, so a mix-up shows when the frames are decoded. Replies name no object,
+and two objects may answer with the same bytes (an ALPHA3's alarms and warnings), so there is
+nothing better to check."""
+
+MAX_SILENT_IN_A_ROW: Final = 3
+"""Silent objects in a row after which :func:`read_objects` stops asking: the pump has most
+likely stopped answering, and each one costs up to half a minute."""
 
 
 @dataclass(slots=True)
@@ -186,6 +250,52 @@ async def read_all(pump: GrundfosPump, recorder: Recorder) -> dict[str, Any]:
     return result
 
 
+async def read_objects(
+    pump: GrundfosPump, recorder: Recorder, specs: Iterable[ObjectSpec] = COLLECTION_OBJECTS
+) -> dict[str, Any]:
+    """GET each object once, whatever it answers, and record why any gave no usable answer.
+
+    Nothing is decoded: the frames are the record. An object that gets no answer costs the link
+    (a timed-out request closes it), so the link is brought up again and the rest are still
+    asked. The rest are noted as not asked when the link cannot be brought up again, or after
+    :data:`MAX_SILENT_IN_A_ROW` silent objects in a row. Returns ``{"answered": [...]}`` with
+    the keys of the objects that answered with data, plus ``"errors"`` when any did not.
+    """
+    answered: list[str] = []
+    errors: dict[str, str] = {}
+    remaining = list(specs)
+    silent = 0
+    while remaining:
+        spec = remaining.pop(0)
+        recorder.label = f"{spec.key} {spec.ref}"
+        try:
+            await pump.get_object(spec)
+            answered.append(spec.key)
+            silent = 0
+        except GrundfosConnectionError as err:
+            errors[spec.key] = f"{type(err).__name__}: {err}"
+            silent += 1
+            if not remaining:
+                break
+            if silent >= MAX_SILENT_IN_A_ROW:
+                for rest in remaining:
+                    errors[rest.key] = f"not asked: {silent} objects in a row went unanswered"
+                break
+            try:
+                await pump.transport.connect()
+            except GrundfosConnectionError as lost:
+                for rest in remaining:
+                    errors[rest.key] = f"not asked: {type(lost).__name__}: {lost}"
+                break
+        except GrundfosError as err:
+            errors[spec.key] = f"{type(err).__name__}: {err}"
+            silent = 0
+    result: dict[str, Any] = {"answered": answered}
+    if errors:
+        result["errors"] = errors
+    return result
+
+
 @dataclass(frozen=True, slots=True)
 class Capture:
     """One recorded session: what was decoded, and every frame that produced it."""
@@ -214,12 +324,19 @@ async def record_capture(
 ) -> Capture:
     """Read the identity, every known object and (by default) the probe, keeping every frame.
 
+    A pump this library has no profile for is asked :data:`COLLECTION_OBJECTS` instead (see
+    :func:`read_objects`), and is not probed.
+
     ``pump`` must talk through ``recorder``. Exchanges already in the recorder are kept, so a
     caller can start recording earlier. An object that fails is noted in ``readings["errors"]``
     and the rest is still read; a lost link raises from the identity or probe step.
     """
     recorder.recording = True
     identity = await read_identity(pump, recorder, private=private)
+    if identity.profile is None:
+        return Capture(
+            identity, await read_objects(pump, recorder), None, tuple(recorder.exchanges)
+        )
     readings = await read_all(pump, recorder)
     result = None
     if probe and pump.transport.is_connected:
