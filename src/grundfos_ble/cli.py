@@ -240,9 +240,11 @@ async def _read(args: argparse.Namespace) -> int:
 
 async def _probe(args: argparse.Namespace) -> int:
     async with _connected(args) as (pump, recorder):
+        recorder.label = "identity 2/148-150"
+        await pump.read_identity(strings=False)  # picks the pump's profile
         recorder.label = "probe"
         probe = await pump.probe_capabilities()
-    for spec in alpha2go.OPTIONAL_OBJECTS:
+    for spec in pump.optional_objects():
         raw = probe.frames.get(spec.key)
         version = _object_version(raw)
         verdict = (
@@ -308,7 +310,10 @@ async def _watch(args: argparse.Namespace) -> int:
         try:
             await recorder.connect()
             connected = time.perf_counter() - started
-            result = await read_all(GrundfosPump(recorder), recorder)
+            pump = GrundfosPump(recorder)
+            recorder.label = "identity 2/148-150"
+            await pump.read_identity(strings=False)  # picks the pump's profile
+            result = await read_all(pump, recorder)
         except GrundfosError as err:
             print(f"{stamp}  failed after {time.perf_counter() - started:.2f} s: {err}")
             continue

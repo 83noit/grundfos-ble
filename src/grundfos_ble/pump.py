@@ -227,6 +227,17 @@ class GrundfosPump:
         """The transport in use."""
         return self._transport
 
+    def spec(self, key: str) -> ObjectSpec:
+        """Return this pump's object ``key`` as its profile defines it.
+
+        Raises :class:`NotSupported` when the profile has no such object (an ALPHA3 has no
+        temperatures object, for example), without asking the pump.
+        """
+        try:
+            return self.profile.objects[key]
+        except KeyError:
+            raise NotSupported(f"{self.profile.name} has no {key} object") from None
+
     # -- low level ---------------------------------------------------------------------------
 
     async def _request(
@@ -284,7 +295,10 @@ class GrundfosPump:
     # -- reads -------------------------------------------------------------------------------
 
     async def read_identity(self, *, strings: bool = True) -> Identity:
-        """Read family/type/version and, optionally, the identifying strings."""
+        """Read family/type/version and, optionally, the identifying strings.
+
+        A pump this library has a profile for is read with that profile from then on.
+        """
         ids: Sequence[int] = (IdentityId.UNIT_FAMILY, IdentityId.UNIT_TYPE, IdentityId.UNIT_VERSION)
         reply = await self._request(classic.get_request(DataClass.MEASURED_DATA, ids))
         values = classic.parse_get_reply(reply.apdu, DataClass.MEASURED_DATA, ids, reply.raw)
@@ -293,6 +307,8 @@ class GrundfosPump:
             type=_available(values[IdentityId.UNIT_TYPE]),
             version=_available(values[IdentityId.UNIT_VERSION]),
         )
+        if identity.profile is not None:
+            self.profile = identity.profile
         if not strings:
             return identity
         return Identity(
@@ -311,18 +327,18 @@ class GrundfosPump:
 
     async def read_measurements(self) -> Measurements:
         """Read the process-values and motor-state objects."""
-        process = await self.get_object(alpha2go.PROCESS_VALUES)
-        motor = await self.get_object(alpha2go.MOTOR_STATE)
-        return decode_measurements(process.data, motor.data)
+        process = await self.get_object(self.spec("process_values"))
+        motor = await self.get_object(self.spec("motor_state"))
+        return decode_measurements(process.data, motor.data, self.profile)
 
     async def read_operation(self) -> OperationState:
         """Read the realised operation (control source, modes, setpoint)."""
-        reply = await self.get_object(alpha2go.OPERATION)
+        reply = await self.get_object(self.spec("operation"))
         return decode_operation(reply.data)
 
     async def read_factory_limits(self, mode: ControlMode) -> FactoryLimits:
         """Read the factory limits of ``mode``'s setpoint."""
-        spec = _spec_for_mode(alpha2go.FACTORY_LIMITS, mode)
+        spec = self._spec_for_mode(alpha2go.FACTORY_LIMITS, mode)
         values = spec.decode((await self.get_object(spec)).data)
         return FactoryLimits(
             default=_f(values["default"]),
@@ -333,52 +349,70 @@ class GrundfosPump:
 
     async def read_user_setpoint(self, mode: ControlMode) -> UserSetpoint:
         """Read ``mode``'s user setpoint object."""
-        spec = _spec_for_mode(alpha2go.USER_SETPOINTS, mode)
+        spec = self._spec_for_mode(alpha2go.USER_SETPOINTS, mode)
         reply = await self.get_object(spec)
         return decode_user_setpoint(reply.data)
 
     async def read_panel_setting(self) -> int:
         """Read the panel's selected setting (``PanelSetting`` value)."""
-        reply = await self.get_object(alpha2go.PANEL_SETTING)
+        reply = await self.get_object(self.spec("panel_setting"))
         return reply.data[0]
 
     async def read_flow_limiters(self) -> tuple[FlowLimiter, FlowLimiter]:
         """Read the maximum and minimum flow limiters."""
-        maximum = await self.get_object(alpha2go.MAX_FLOW_LIMITER)
-        minimum = await self.get_object(alpha2go.MIN_FLOW_LIMITER)
+        maximum = await self.get_object(self.spec("max_flow_limiter"))
+        minimum = await self.get_object(self.spec("min_flow_limiter"))
         return decode_flow_limiter(maximum.data), decode_flow_limiter(minimum.data)
 
     async def read_autonight(self) -> bool:
         """Read whether AutoNight is enabled."""
-        reply = await self.get_object(alpha2go.AUTONIGHT)
-        return bool(_required(alpha2go.AUTONIGHT.decode(reply.data), "enabled", reply.data))
+        spec = self.spec("autonight")
+        reply = await self.get_object(spec)
+        return bool(_required(spec.decode(reply.data), "enabled", reply.data))
 
     async def read_faults(self) -> Faults:
         """Read active alarms and warnings (answered on an ALPHA2 GO, never with a fault active)."""
-        alarms = await self.get_object(alpha2go.ALARMS)
-        warnings = await self.get_object(alpha2go.WARNINGS)
+        alarms = await self.get_object(self.spec("alarms"))
+        warnings = await self.get_object(self.spec("warnings"))
         return Faults(decode_fault_array(alarms.data), decode_fault_array(warnings.data))
 
     async def read_statistics(self) -> Statistics:
         """Read operating statistics, cumulative since commissioning."""
-        reply = await self.get_object(alpha2go.STATISTICS)
+        reply = await self.get_object(self.spec("statistics"))
         return decode_statistics(reply.data)
 
     async def read_temperatures(self) -> Temperatures:
         """Read media/PCB/ambient temperatures (answered on an ALPHA2 GO)."""
-        values = alpha2go.TEMPERATURES.decode((await self.get_object(alpha2go.TEMPERATURES)).data)
+        spec = self.spec("temperatures")
+        values = spec.decode((await self.get_object(spec)).data)
         return Temperatures(_f(values["media_c"]), _f(values["pcb_c"]), _f(values["ambient_c"]))
 
     async def read_energy_kwh(self) -> float | None:
         """Read lifetime energy in kWh (answered on an ALPHA2 GO)."""
-        values = alpha2go.ENERGY.decode((await self.get_object(alpha2go.ENERGY)).data)
+        spec = self.spec("energy")
+        values = spec.decode((await self.get_object(spec)).data)
         joules = _f(values["energy_j"])
         return None if joules is None else joules / 3_600_000.0
 
-    async def probe_capabilities(
-        self, specs: Iterable[ObjectSpec] = alpha2go.OPTIONAL_OBJECTS
-    ) -> ProbeResult:
+    def _spec_for_mode(self, table: dict[ControlMode, ObjectSpec], mode: ControlMode) -> ObjectSpec:
+        try:
+            key = table[ControlMode(mode)].key
+        except (KeyError, ValueError) as err:
+            raise NotSupported(f"no setpoint object known for control mode {mode}") from err
+        return self.spec(key)
+
+    def optional_objects(self) -> tuple[ObjectSpec, ...]:
+        """Return the optional objects this pump's profile has, as the profile defines them.
+
+        These are the keys of :data:`~grundfos_ble.registry.alpha2go.OPTIONAL_OBJECTS`.
+        """
+        objects = self.profile.objects
+        return tuple(objects[s.key] for s in alpha2go.OPTIONAL_OBJECTS if s.key in objects)
+
+    async def probe_capabilities(self, specs: Iterable[ObjectSpec] | None = None) -> ProbeResult:
         """Try each optional object once and record which ones this pump answers.
+
+        ``specs`` defaults to :meth:`optional_objects`.
 
         An object that reports busy is tried once more before it is judged. An object the pump
         does not answer (or answers on a link that then fails) is recorded as unknown, the link
@@ -390,7 +424,7 @@ class GrundfosPump:
         unknown: set[str] = set()
         frames: dict[str, bytes] = {}
         errors: dict[str, str] = {}
-        remaining = list(specs)
+        remaining = list(self.optional_objects() if specs is None else specs)
         while remaining:
             spec = remaining.pop(0)
             for final_try in (False, True):
@@ -444,7 +478,7 @@ class GrundfosPump:
         Mirrors the Grundfos GO app: write 86/10 with operation mode "no command" and a
         "keep stored setpoint" sentinel. Read :meth:`read_operation` back to confirm.
         """
-        await self.set_object(alpha2go.CONTROL_MODE_REQUEST, encode_control_mode_request(mode))
+        await self.set_object(self.spec("control_mode_request"), encode_control_mode_request(mode))
 
     async def set_setpoint(self, mode: ControlMode, value: float) -> UserSetpoint:
         """Write ``mode``'s setpoint in wire units and read it back (disabled in this release).
@@ -464,7 +498,7 @@ class GrundfosPump:
             raise ValueError(f"setpoint {value} outside factory range {limits.min}..{limits.max}")
         current = await self.read_user_setpoint(mode)
         await self.set_control_mode(mode)
-        spec = _spec_for_mode(alpha2go.USER_SETPOINTS, mode)
+        spec = self._spec_for_mode(alpha2go.USER_SETPOINTS, mode)
         await self.set_object(spec, encode_user_setpoint(current, value))
         return await self.read_user_setpoint(mode)
 
@@ -473,13 +507,13 @@ class GrundfosPump:
     ) -> None:
         """Switch a flow limiter and optionally set its limit (disabled in this release)."""
         self._refuse_writes()
-        spec = alpha2go.MAX_FLOW_LIMITER if maximum else alpha2go.MIN_FLOW_LIMITER
+        spec = self.spec("max_flow_limiter" if maximum else "min_flow_limiter")
         current = await self.get_object(spec)
         await self.set_object(spec, encode_flow_limiter(current.data, enabled, limit_m3h))
 
     async def set_autonight(self, enabled: bool) -> None:
         """Switch AutoNight (disabled in this release)."""
-        await self.set_object(alpha2go.AUTONIGHT, bytes((int(enabled),)))
+        await self.set_object(self.spec("autonight"), bytes((int(enabled),)))
 
     async def start(self) -> None:
         """Class-3 START (disabled in this release)."""
@@ -587,37 +621,36 @@ def _first_ok(replies: Sequence[ObjectReply], spec: ObjectSpec, raw: bytes | Non
     raise ProtocolError(f"{spec.key}: reply carried no object", raw)
 
 
-def _spec_for_mode(table: dict[ControlMode, ObjectSpec], mode: ControlMode) -> ObjectSpec:
-    try:
-        return table[ControlMode(mode)]
-    except (KeyError, ValueError) as err:
-        raise NotSupported(f"no setpoint object known for control mode {mode}") from err
+def decode_measurements(process: bytes, motor: bytes, profile: Profile = ALPHA2_GO) -> Measurements:
+    """Build :class:`Measurements` from the two objects' data, laid out as ``profile`` says.
 
-
-def decode_measurements(process: bytes, motor: bytes) -> Measurements:
-    """Build :class:`Measurements` from the two objects' data."""
-    p = alpha2go.PROCESS_VALUES.decode(process)
-    m = alpha2go.MOTOR_STATE.decode(motor)
-    flow_m3h = _f(p["flow_m3h"])
-    if flow_m3h is None and (flow_m3s := _f(p["flow_m3s"])) is not None:
+    A value the profile's layout does not have (an ALPHA3 has no m³/h or metre column) is
+    derived from the one it has, or left as None.
+    """
+    p = profile.objects["process_values"].decode(process)
+    m = profile.objects["motor_state"].decode(motor)
+    flow_m3h = _f(p.get("flow_m3h"))
+    if flow_m3h is None and (flow_m3s := _f(p.get("flow_m3s"))) is not None:
         flow_m3h = flow_m3s * SECONDS_PER_HOUR
-    head_m = _f(p["head_m"])
-    if head_m is None and (dp := _f(p["differential_pressure_pa"])) is not None:
+    head_m = _f(p.get("head_m"))
+    if head_m is None and (dp := _f(p.get("differential_pressure_pa"))) is not None:
         head_m = dp / PA_PER_METRE
     return Measurements(
         flow_m3h=flow_m3h,
         head_m=head_m,
-        differential_pressure_pa=_f(p["differential_pressure_pa"]),
-        media_temperature_c=_f(p["media_temperature_c"]),
-        differential_temperature_k=_f(p["differential_temperature_k"]),
-        kv=_f(p["kv"]),
-        grid_voltage_v=_f(m["grid_voltage_v"]),
-        dc_link_voltage_v=_f(m["dc_link_voltage_v"]),
-        current_a=_f(m["current_a"]),
-        power_w=_f(m["power_w"]),
-        dc_power_w=_f(m["dc_power_w"]),
-        speed_rpm=_f(m["speed_rpm"]),
-        electronics_temperature_c=_electronics_temperature(motor, m["electronics_temperature_c"]),
+        differential_pressure_pa=_f(p.get("differential_pressure_pa")),
+        media_temperature_c=_f(p.get("media_temperature_c")),
+        differential_temperature_k=_f(p.get("differential_temperature_k")),
+        kv=_f(p.get("kv")),
+        grid_voltage_v=_f(m.get("grid_voltage_v")),
+        dc_link_voltage_v=_f(m.get("dc_link_voltage_v")),
+        current_a=_f(m.get("current_a")),
+        power_w=_f(m.get("power_w")),
+        dc_power_w=_f(m.get("dc_power_w")),
+        speed_rpm=_f(m.get("speed_rpm")),
+        electronics_temperature_c=_electronics_temperature(
+            motor, m.get("electronics_temperature_c")
+        ),
         raw_process_values=process,
         raw_motor_state=motor,
     )

@@ -7,12 +7,12 @@
 
 An async, typed Python library for Grundfos circulator pumps that talk **GENIbus over
 Bluetooth LE**. GENIbus is Grundfos's own protocol for reading and setting up its pumps. The
-supported pumps are the **ALPHA2 GO** and the **ALPHA HWR** (family 52, type 7, for example
-an ALPHA 15-58F).
+supported pumps are the **ALPHA2 GO**, the **ALPHA HWR** (family 52, type 7, for example
+an ALPHA 15-58F) and, in beta, the **ALPHA3** (family 52, type 1).
 
 The message layer doesn't care how the bytes travel, and each pump's list of values is plain
-data. That should make related Grundfos Bluetooth pumps (ALPHA3, SCALA1) easier to add later,
-but neither works yet.
+data. That should make related Grundfos Bluetooth pumps (SCALA1) easier to add later, but none
+works yet.
 
 **This is an early, read-only release.** It reads what the pump is doing and its settings. It
 can't change anything on the pump yet.
@@ -26,7 +26,8 @@ it works with.
 
 **Safety.** A circulator pump is part of your heating. This release only reads, but later
 releases will be able to change how the pump runs, and wrong settings can stop the water
-moving. The library has been tested on one ALPHA2 GO and on ALPHA HWRs of two owners, and comes
+moving. The library has been tested on one ALPHA2 GO, on ALPHA HWRs of two owners and on one ALPHA3's
+recording, and comes
 with no warranty (see the [licence](https://github.com/83noit/grundfos-ble/blob/main/LICENSE)).
 Use it at your own risk.
 
@@ -214,7 +215,10 @@ active. The other objects come from recorded traffic or from documentation for r
 A recording from one ALPHA HWR (an ALPHA 15-58F) matches what the Grundfos GO app showed for
 it, and its owner has it running in Home Assistant. Recordings from two more ALPHA HWRs, on older
 and newer pump software, cover both versions of the motor-state object (2 and 3), which share one
-layout. Nothing has been tried on other pump families.
+layout. A recording from one ALPHA3 (a 25-40 180) matches what the GO app showed for flow, head,
+power, speed, energy and operating hours; the ALPHA3 keeps flow and pressure in its own object
+(93/289) and has no temperatures, panel or flow-limiter objects. Nothing has been tried on other
+pump families.
 
 ## Acknowledgements
 

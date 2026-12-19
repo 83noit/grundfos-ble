@@ -46,6 +46,7 @@ from grundfos_ble.pump import (
 )
 from grundfos_ble.registry.alpha2go import (
     ALPHA2_GO,
+    ALPHA3,
     ALPHA_HWR,
     Command,
     ControlMode,
@@ -65,6 +66,7 @@ __version__ = "0.7.0b1"
 
 __all__ = [
     "ALPHA2_GO",
+    "ALPHA3",
     "ALPHA_HWR",
     "GENI_CHARACTERISTIC_UUID",
     "GRUNDFOS_SERVICE_UUID",

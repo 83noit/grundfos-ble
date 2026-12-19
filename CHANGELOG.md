@@ -7,6 +7,24 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
+### Added
+
+- `ALPHA3` profile (family 52, type 1), read-only. It reads flow and differential pressure from
+  the ALPHA3's own object 93/289 (head at the pump's 9804 Pa per metre), the motor state as
+  version 1, and alarms and warnings as type 233; the operation state, setpoints, statistics,
+  energy and AutoNight are the ALPHA2 GO's. Checked against the Grundfos GO app with a recording
+  from an ALPHA3 25-40 180 (thanks to the reporter of ha-grundfos-ble#13).
+- `GrundfosPump.spec()` and `GrundfosPump.optional_objects()`: a pump's objects as its profile
+  defines them.
+
+### Changed
+
+- `GrundfosPump` reads every object through its profile, and `read_identity()` switches to the
+  pump's profile when the library has one. An object the profile lacks raises `NotSupported`
+  without asking the pump. `probe_capabilities()` probes the profile's optional objects by
+  default, and `decode_measurements()` takes an optional profile (the ALPHA2 GO's by default).
+- The command line's `probe` and `watch` read the identity first, so they use the pump's profile.
+
 ## [0.7.0b1] - 2026-12-19
 
 Beta, so Home Assistant can record an ALPHA3 (family 52, type 1) fully, for its new-pump

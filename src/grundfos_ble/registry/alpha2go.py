@@ -9,6 +9,7 @@ or the SCALA1 and not yet confirmed on an ALPHA2 GO.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from enum import IntEnum
 
 from grundfos_ble.genibus.objects import ObjectRef
@@ -721,7 +722,106 @@ pump software (V03.00) answers the motor state as version 2 with the v3 layout
 (``testdata/alpha_hwr/motor-v2-*``), which :data:`MOTOR_STATE` accepts.
 """
 
-PROFILES: tuple[Profile, ...] = (ALPHA2_GO, ALPHA_HWR)
+# --- ALPHA3 (family 52, type 1) ----------------------------------------------------------------
+
+TYPE_ALPHA3 = 1
+"""The ALPHA3 shares the family; see :data:`ALPHA3`."""
+TYPE_ALPHA3_PROCESS_VALUES = 304
+TYPE_ALPHA3_FAULT_ARRAY = 233
+
+_A3R = "recorded from an ALPHA3 25-40 180, ha-grundfos-ble#13, 2026-12-19"
+_A3P = "ha-grundfos-ble#9 (an ALPHA3 25-60 180)"
+
+ALPHA3_PROCESS_VALUES = ObjectSpec(
+    key="process_values",
+    ref=ObjectRef(93, 289),
+    type=TYPE_ALPHA3_PROCESS_VALUES,
+    version=1,
+    min_size=8,
+    description="Flow and differential pressure (the ALPHA3's own object; 93/290 is absent)",
+    verified=Verified.MEASURED,
+    source=f"{_A3R}; {_A3P}",
+    fields=(
+        Field("flow_m3s", 0, Kind.F32, "m³/s", Verified.MEASURED),
+        Field(
+            "differential_pressure_pa",
+            4,
+            Kind.F32,
+            "Pa",
+            Verified.MEASURED,
+            "head at 9804 Pa/m matches the GO app; the factory limits are whole metres at 9804",
+        ),
+        Field("unknown_8", 8, Kind.F32, None, Verified.UNKNOWN, "not available when recorded"),
+        Field("unknown_12", 12, Kind.F32, None, Verified.UNKNOWN, "not available when recorded"),
+        Field(
+            "unknown_16",
+            16,
+            Kind.F32,
+            None,
+            Verified.UNKNOWN,
+            "42.8 and 28.1 on two pumps; likely the media temperature, not shown by the GO app",
+        ),
+        Field("unknown_20", 20, Kind.F32, None, Verified.UNKNOWN, "not available when recorded"),
+    ),
+)
+"""93/289 holds flow in m³/s and the differential pressure in Pa, with no ready m³/h or metre
+column: :func:`~grundfos_ble.pump.decode_measurements` converts them."""
+
+ALPHA3_MOTOR_STATE = ObjectSpec(
+    key="motor_state",
+    ref=ObjectRef(87, 69),
+    type=TYPE_MOTOR_STATE,
+    version=1,
+    min_size=24,
+    description="Electrical values and speed (version 1, 37 bytes)",
+    verified=Verified.MEASURED,
+    source=f"{_A3R}; {_A3P}",
+    fields=(
+        *(f for f in MOTOR_STATE.fields if f.offset < 28),
+        Field("unknown_28", 28, Kind.F32, None, Verified.UNKNOWN, "44 and 42 on two pumps"),
+        Field("unknown_32", 32, Kind.F32, None, Verified.UNKNOWN, "33 on two pumps"),
+    ),
+)
+"""Same offsets as the ALPHA2 GO's version 3 up to the speed; the power and speed match the
+GO app. Offsets 28 and 32 look like temperatures, but which is unconfirmed, so the electronics
+temperature is not read from this version."""
+
+ALPHA3_ALARMS = replace(ALARMS, type=TYPE_ALPHA3_FAULT_ARRAY, source=_A3R)
+ALPHA3_WARNINGS = replace(WARNINGS, type=TYPE_ALPHA3_FAULT_ARRAY, source=_A3R)
+
+ALPHA3 = Profile(
+    name="ALPHA3",
+    family=FAMILY,
+    type=TYPE_ALPHA3,
+    objects={
+        spec.key: spec
+        for spec in (
+            ALPHA3_PROCESS_VALUES,
+            ALPHA3_MOTOR_STATE,
+            OPERATION,
+            LOCAL_REQUEST,
+            CONTROL_MODE_REQUEST,
+            *(s for m, s in FACTORY_LIMITS.items() if m is not ControlMode.CONSTANT_FLOW),
+            *(s for m, s in USER_SETPOINTS.items() if m is not ControlMode.CONSTANT_FLOW),
+            AUTONIGHT,
+            PP_CURVE,
+            ALPHA3_ALARMS,
+            ALPHA3_WARNINGS,
+            STATISTICS,
+            ENERGY,
+        )
+    },
+)
+"""The ALPHA3 (family 52, type 1), from an ALPHA3 25-40 180's recording
+checked against the Grundfos GO app, and an ALPHA3 25-60 180's in ha-grundfos-ble#9.
+
+Flow and pressure live in 93/289 (type 304), the motor state is version 1, and alarms and
+warnings answer as type 233; operation, setpoints, statistics, energy and AutoNight are the
+ALPHA2 GO's. It has no temperatures object, panel setting or presets, flow limiters or
+constant-flow objects: both pumps answered those with status 4.
+"""
+
+PROFILES: tuple[Profile, ...] = (ALPHA2_GO, ALPHA_HWR, ALPHA3)
 
 
 def profile_for(family: int, type_: int) -> Profile | None:

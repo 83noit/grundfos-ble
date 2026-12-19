@@ -111,10 +111,12 @@ def _object(ref: tuple[int, int], status: int, type_: int, data: bytes = b"") ->
     return Exchange(request.encode(), reply.encode())
 
 
-ALPHA3_IDENTITY = Exchange(
+UNPROFILED_IDENTITY = Exchange(
     Telegram.request(Apdu(2, 0, bytes((148, 149, 150)))).encode(),
-    Telegram(0x24, 0xF8, 0xE7, (Apdu(2, 0, b"\x34\x01\x00"),)).encode(),
+    Telegram(0x24, 0xF8, 0xE7, (Apdu(2, 0, b"\x34\x63\x00"),)).encode(),
 )
+"""Family 52, type 99: no profile. The objects below are the answers an ALPHA3 gave before it
+had one."""
 ALPHA3_OBJECTS = [
     _object((93, 290), 4, 0),  # not available on an ALPHA3
     _object((93, 289), 0, 304, bytes(24)),
@@ -125,7 +127,7 @@ ALPHA3_OBJECTS = [
 
 
 async def test_a_pump_with_no_profile_is_asked_every_object_whatever_type_it_answers() -> None:
-    transport = ReplayTransport([ALPHA3_IDENTITY, *STRINGS, *ALPHA3_OBJECTS])
+    transport = ReplayTransport([UNPROFILED_IDENTITY, *STRINGS, *ALPHA3_OBJECTS])
     recorder = Recorder(transport)
     await recorder.connect()
     capture = await record_capture(GrundfosPump(recorder), recorder)
@@ -155,7 +157,7 @@ async def test_a_lost_link_that_cannot_be_restored_notes_the_rest_as_not_asked()
                 raise ConnectionLost("gone")
             await ReplayTransport.connect(self)
 
-    recorder = Recorder(ConnectsOnce([ALPHA3_IDENTITY, *STRINGS, *ALPHA3_OBJECTS]))
+    recorder = Recorder(ConnectsOnce([UNPROFILED_IDENTITY, *STRINGS, *ALPHA3_OBJECTS]))
     await recorder.connect()
     pump = GrundfosPump(recorder)
     await read_identity(pump, recorder)

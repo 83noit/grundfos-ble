@@ -112,10 +112,10 @@ def test_probe_names_every_accepted_version(
     """Statistics answers version 2: one spec refuses it, the other accepts it as compatible."""
     refusing = replace(alpha2go.STATISTICS, version=3, compatible_versions=(1,))
     accepting = replace(alpha2go.STATISTICS, version=1, compatible_versions=(2,))
-    monkeypatch.setattr(cli.alpha2go, "OPTIONAL_OBJECTS", (refusing,))
+    monkeypatch.setattr(cli.GrundfosPump, "optional_objects", lambda _self: (refusing,))
     assert cli.main(["probe", ADDRESS]) == 0
     assert "version 2 (library expects 3 or 1)" in capsys.readouterr().out
-    monkeypatch.setattr(cli.alpha2go, "OPTIONAL_OBJECTS", (accepting,))
+    monkeypatch.setattr(cli.GrundfosPump, "optional_objects", lambda _self: (accepting,))
     assert cli.main(["probe", ADDRESS]) == 0
     assert "expects" not in capsys.readouterr().out
 
