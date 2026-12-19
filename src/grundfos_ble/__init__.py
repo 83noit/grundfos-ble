@@ -28,6 +28,7 @@ from grundfos_ble.exceptions import (
     PairingUnsupported,
     ProtocolError,
     RequestTimeout,
+    UnexpectedReply,
 )
 from grundfos_ble.pump import (
     WRITES_ENABLED,
@@ -102,6 +103,7 @@ __all__ = [
     "Statistics",
     "Temperatures",
     "Transport",
+    "UnexpectedReply",
     "UserSetpoint",
     "__version__",
     "error_code_name",

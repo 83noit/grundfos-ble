@@ -14,6 +14,15 @@ the API or change defaults; a patch release only fixes bugs.
   whatever type, version or size the pump answers with. A link lost to a silent object is
   brought up again and the rest are still asked, until three in a row go unanswered
   (`capture.MAX_SILENT_IN_A_ROW`).
+- `UnexpectedReply`: a reply had the shape of the answer but was not the one asked for, such as
+  another object type. It is a `RequestTimeout`, since it ends the request as the timeout it
+  replaces would (link closed), and holds the frame as `raw`. `transport.UNEXPECTED_REPLY_GRACE`
+  is how long the transport still waits for a matching reply after one (1 s).
+
+### Changed
+
+- Needs ble-bond 1.2, whose reply check can mark a frame as a mismatch and cut the wait
+  short.
 
 ### Fixed
 
@@ -22,6 +31,11 @@ the API or change defaults; a patch release only fixes bugs.
   type (the ALPHA3 answers the alarms, 88/0, as type 233 rather than 570), which the typed reads
   took for a stray frame; the request timed out and closed the link. `record_capture()` now asks
   such a pump `COLLECTION_OBJECTS` instead of the typed reads, and no longer probes it.
+- A reply of another object type than expected was skipped as a stray, so the request waited out
+  its whole timeout (10 s) and lost the link. A stray or duplicated frame still is skipped, but
+  when no matching reply follows within a second (ble-bond's `mismatch_grace`) the request ends
+  with `UnexpectedReply` and closes the link, as a timeout does. The capability probe brings
+  the link up again after one, as it does after a timeout.
 
 ## [0.6.0] - 2026-12-02
 

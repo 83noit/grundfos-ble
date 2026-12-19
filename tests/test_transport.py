@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any
 from unittest.mock import patch
 
@@ -28,6 +29,7 @@ from grundfos_ble.exceptions import (
     PairingUnsupported,
     ProtocolError,
     RequestTimeout,
+    UnexpectedReply,
 )
 from grundfos_ble.genibus.apdu import Apdu
 from grundfos_ble.genibus.objects import ObjectRef, get_request
@@ -122,9 +124,49 @@ async def test_expect_rejects_a_frame_of_the_right_class(
         transport, PROCESS_VALUES, expect=lambda reply: reply.apdu.data[1:3] == b"\x02\x35"
     )
     client.notify(measured_2026_11_09[1].reply)  # motor state
-    with pytest.raises(RequestTimeout, match=r"1 frame\(s\) did not answer the request$"):
+    with pytest.raises(UnexpectedReply, match=r"1 frame\(s\) did not answer the request$"):
         await task
     assert not transport.is_connected
+
+
+def _expect_process_values(reply: Telegram) -> bool:
+    return reply.apdu.data[1:3] == b"\x02\x35"
+
+
+async def test_a_frame_that_fails_expect_ends_the_wait_after_a_grace_period(
+    client: FakeClient, measured_2026_11_09: list[Exchange]
+) -> None:
+    client.auto_reply = False
+    motor = measured_2026_11_09[1].reply
+    with patch.object(
+        transport_module, "POLICY", replace(transport_module.POLICY, mismatch_grace=0.01)
+    ):
+        transport = BleTransport(_device(), request_timeout=30)
+        await transport.connect()
+        task = await _pending(transport, PROCESS_VALUES, expect=_expect_process_values)
+        client.notify(motor)
+        async with asyncio.timeout(1):  # not the 30 s request timeout
+            with pytest.raises(UnexpectedReply, match="did not answer the request") as caught:
+                await task
+    assert caught.value.raw == motor
+    assert not transport.is_connected
+    with pytest.raises(ConnectionLost):
+        await transport.request(PROCESS_VALUES)
+
+
+async def test_a_matching_reply_within_the_grace_period_is_taken(
+    client: FakeClient, measured_2026_11_09: list[Exchange]
+) -> None:
+    client.auto_reply = False
+    transport = BleTransport(_device(), request_timeout=30)
+    await transport.connect()
+    task = await _pending(transport, PROCESS_VALUES, expect=_expect_process_values)
+    client.notify(measured_2026_11_09[1].reply)  # a stray motor state first
+    await asyncio.sleep(0)
+    assert not task.done()
+    client.notify(measured_2026_11_09[0].reply)
+    assert (await task).raw == measured_2026_11_09[0].reply
+    assert transport.is_connected
 
 
 async def test_a_long_false_start_does_not_swallow_the_reply(

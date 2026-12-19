@@ -4,8 +4,8 @@ A :class:`Recorder` wraps a transport and keeps every request with its reply. On
 :func:`record_capture` reads the identity, every known object and the capability probe once,
 and returns a :class:`Capture` that renders in the fixture format of :mod:`grundfos_ble.testing`.
 For a pump with no profile it asks :data:`COLLECTION_OBJECTS` instead, keeping whatever each one
-answers: such a pump may keep a known object under another type, which a typed read would
-take for a stray frame and wait out.
+answers: such a pump may keep a known object under another type, which a typed read refuses
+(:class:`~grundfos_ble.exceptions.UnexpectedReply`), losing the link.
 The command line's ``capture`` and Home Assistant's diagnostics both use it, so a pump this
 library does not support yet can still be described by the people who own one.
 

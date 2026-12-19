@@ -5,7 +5,13 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from grundfos_ble.exceptions import NotSupported, ObjectError, ProtocolError, RequestTimeout
+from grundfos_ble.exceptions import (
+    NotSupported,
+    ObjectError,
+    ProtocolError,
+    RequestTimeout,
+    UnexpectedReply,
+)
 from grundfos_ble.genibus.objects import ObjectRef
 from grundfos_ble.genibus.telegram import Telegram
 from grundfos_ble.pump import (
@@ -417,6 +423,23 @@ async def test_a_silent_object_does_not_abort_the_probe() -> None:
     assert transport.connects == 1  # the link closed on the timeout and was brought back
 
 
+async def test_a_reply_of_another_type_does_not_abort_the_probe() -> None:
+    """A pump that keeps an object under another type costs the link, not the rest of the probe."""
+    exchanges = load_fixture(FULL)
+    statistics = next(
+        e.reply for e in exchanges if e.request == _get_frame(alpha2go.STATISTICS.ref)
+    )
+    for exchange in exchanges:
+        if exchange.request == _get_frame(alpha2go.TEMPERATURES.ref):
+            exchange.reply = statistics
+    transport = ReplayTransport(exchanges)
+    result = await GrundfosPump(transport).probe_capabilities()
+    assert result.unknown == {"temperatures"}
+    assert result.errors["temperatures"].startswith("UnexpectedReply")
+    assert result.supported == {s.key for s in alpha2go.OPTIONAL_OBJECTS} - {"temperatures"}
+    assert transport.connects == 1  # the link closed on the mismatch and was brought back
+
+
 async def test_a_probe_that_cannot_reconnect_marks_the_rest_unknown() -> None:
     from grundfos_ble.exceptions import PairingRequired
 
@@ -479,8 +502,13 @@ async def test_a_sibling_limiter_reply_is_not_taken() -> None:
     exchanges = load_fixture(FULL)
     minimum = next(e.reply for e in exchanges if e.request == _get_frame(ObjectRef(86, 601)))
     transport = ReplayTransport([_reply(_get_frame(alpha2go.MAX_FLOW_LIMITER.ref), minimum)])
-    with pytest.raises(RequestTimeout):
+    with pytest.raises(UnexpectedReply) as caught:
         await GrundfosPump(transport).get_object(alpha2go.MAX_FLOW_LIMITER)
+    assert caught.value.raw == minimum
+    # Handled as the timeout it replaces, never as a one-object problem on a working link.
+    assert isinstance(caught.value, RequestTimeout)
+    assert not isinstance(caught.value, ProtocolError)
+    assert not transport.is_connected  # closed, so a late answer cannot answer the next request
 
 
 async def test_a_stray_frame_before_the_reply_is_skipped() -> None:

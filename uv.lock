@@ -88,16 +88,16 @@ wheels = [
 
 [[package]]
 name = "ble-bond"
-version = "1.1.0"
+version = "1.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "bleak" },
     { name = "bleak-retry-connector" },
     { name = "dbus-fast", marker = "sys_platform == 'linux'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6c/17/a9ef89e3d2f57ab972ac82c979c94aef85eae3ce2880926995d65797dfdd/ble_bond-1.1.0.tar.gz", hash = "sha256:6b98714ffa511a541ac1ab351039e4d60501856759d0f8a2acbb211bef5a557f", size = 25857, upload-time = "2026-11-16T10:57:47.098Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f1/2b/df3948e6f867d00b3c4ac268138404a14a460c814663221851c1f31d5d39/ble_bond-1.2.0.tar.gz", hash = "sha256:007bab19488bc8a4736d37b40f022772edf979b7d7122915fc46b6c6fc7cdda4", size = 28084, upload-time = "2026-12-19T11:02:36.926Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4f/2c/f8ee567d69ca58c19ee0a4a894c6f9ca7a8fa08481721e135a1fd2092605/ble_bond-1.1.0-py3-none-any.whl", hash = "sha256:6eba6e004e0353ac1742a18fddbb9a86f2bef6ac274f57fa15db7c518eb9c835", size = 21089, upload-time = "2026-11-16T10:57:45.748Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/e8/fd9bffa7ebd9afa5a3885f914c0becd44eb3ed880830371525d567906ad9/ble_bond-1.2.0-py3-none-any.whl", hash = "sha256:87f6578bbe580d370ebcacc70479600212f9fd0fe4dfc904b880b7e773da59c4", size = 22456, upload-time = "2026-12-19T11:02:35.813Z" },
 ]
 
 [[package]]
@@ -317,7 +317,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "ble-bond", specifier = ">=1.0,<2" },
+    { name = "ble-bond", specifier = ">=1.2,<2" },
     { name = "bleak", specifier = ">=3.0.2" },
 ]
 

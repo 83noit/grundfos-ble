@@ -14,7 +14,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from grundfos_ble.exceptions import ConnectionLost, ProtocolError, RequestTimeout
+from grundfos_ble.exceptions import (
+    ConnectionLost,
+    ProtocolError,
+    RequestTimeout,
+    UnexpectedReply,
+)
 from grundfos_ble.genibus.apdu import Apdu, DataClass
 from grundfos_ble.genibus.telegram import (
     BLE_MASTER_ADDRESS,
@@ -142,6 +147,7 @@ class ReplayTransport:
             return self._time_out(frame)
         if self.lag:
             await asyncio.sleep(self.lag)
+        rejected: bytes | None = None
         for candidate in self._delivered(frame):
             self.last_frames.append(("rx", candidate))
             self.reply_seen = True
@@ -152,9 +158,14 @@ class ReplayTransport:
             if not reply.answers(telegram):
                 continue
             if reply.sd != SD_ERROR and expect is not None and not expect(reply):
+                rejected = candidate
                 continue
             self._previous = candidate
             return reply
+        if rejected is not None:
+            self.closed = True
+            self.connected = False
+            raise UnexpectedReply(f"no reply matched {frame.hex(' ')}; link closed", rejected)
         return self._time_out(frame)
 
     def _delivered(self, frame: bytes) -> list[bytes]:

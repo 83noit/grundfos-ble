@@ -131,3 +131,23 @@ class ConnectionLost(GrundfosConnectionError):
 
 class RequestTimeout(GrundfosConnectionError):
     """No reply arrived within the request timeout."""
+
+
+class UnexpectedReply(RequestTimeout):
+    """A reply came that has the shape of an answer but not the one asked for.
+
+    For a class-10 GET: another object type, or a sibling's leading bytes. The pump may keep the
+    object under another type than this library expects, or the frame may be a stray; replies
+    carry no request id, so the transport cannot tell. It waits a moment for a matching reply,
+    then gives up and closes the link, so that a late answer cannot be taken for the next
+    request's.
+
+    It ends the request as a timeout would, only sooner, so it is a :class:`RequestTimeout`:
+    callers that bring the link up again after one do so after this too. It is deliberately not
+    a :class:`ProtocolError`, which callers take as a problem with one object on a link that
+    still works. ``raw`` holds the last such frame.
+    """
+
+    def __init__(self, message: str, raw: bytes | None = None) -> None:
+        super().__init__(message)
+        self.raw = raw

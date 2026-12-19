@@ -6,7 +6,10 @@ attempt used, the BlueZ pairing agent, one request at a time, and closing the li
 request does not complete. This module adds GENIbus: frames are reassembled by
 :class:`~grundfos_ble.genibus.telegram.FrameAssembler`, a reply is taken only if it has the
 shape of an answer to the request (and passes the caller's ``expect``), and ble-bond's
-exceptions become this library's.
+exceptions become this library's. A frame of that shape that fails ``expect`` is skipped as a
+stray, but if no matching reply follows within :data:`UNEXPECTED_REPLY_GRACE` the request
+ends with :class:`~grundfos_ble.exceptions.UnexpectedReply` rather than waiting out the
+timeout.
 
 Grundfos pumps accept SMP pairing only for about three seconds after their Bluetooth button is
 pressed; outside that window ESP-IDF reports reason 82 and BlueZ ``AuthenticationFailed``, both
@@ -23,7 +26,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Final, Protocol, Self
 
 import ble_bond
-from ble_bond import BondedLink, LinkPolicy, SubscribeRetry
+from ble_bond import BondedLink, LinkPolicy, SubscribeRetry, Verdict
 
 from grundfos_ble.advertisement import GENI_CHARACTERISTIC_UUID
 from grundfos_ble.exceptions import (
@@ -33,6 +36,7 @@ from grundfos_ble.exceptions import (
     PairingUnsupported,
     ProtocolError,
     RequestTimeout,
+    UnexpectedReply,
 )
 from grundfos_ble.genibus.telegram import MAX_REPLY_LENGTH, SD_ERROR, FrameAssembler, Telegram
 
@@ -64,6 +68,20 @@ supervision timeout.
 """
 DEFAULT_CONNECT_TIMEOUT: Final = 10.0
 """Seconds allowed for one connect-and-pair attempt."""
+UNEXPECTED_REPLY_GRACE: Final = 1.0
+"""Seconds a request still waits for a matching reply after one of the right shape failed
+``expect`` (ble-bond's ``mismatch_grace``).
+
+A stray or duplicated frame comes just ahead of the genuine reply, which follows within a
+fraction of a second (a GET takes about 0.1 s). When none follows, the pump has most likely
+answered with another object type than expected: waiting out the whole request timeout would
+only cost ten seconds before the same lost link.
+
+The cost: a stray frame followed by a link stall longer than this (the request timeout is kept
+above the 8 s supervision timeout so that a stalled link can still answer) now loses the link
+where the late reply used to be taken. That needs two rare events together, and no stray frame
+has been seen on these pumps; the caller brings the link up again as after a timeout.
+"""
 
 POLICY: Final = LinkPolicy(
     settle_after_pair=0.0,
@@ -78,6 +96,7 @@ POLICY: Final = LinkPolicy(
     write_chunk=WRITE_CHUNK,
     connect_timeout=DEFAULT_CONNECT_TIMEOUT,
     request_timeout=DEFAULT_REQUEST_TIMEOUT,
+    mismatch_grace=UNEXPECTED_REPLY_GRACE,
 )
 """How an ALPHA2 GO's link is handled (see the constants above for where each value comes
 from)."""
@@ -232,16 +251,24 @@ class BleTransport:
 
         A frame is taken as the reply only when it answers ``telegram`` (same data classes,
         one APDU each) and passes ``expect``; any other frame is logged as unsolicited and the
-        wait goes on within the same deadline. A request that does not complete with a reply
-        closes the link: replies carry no request id, so a late answer on the same link would
-        otherwise be taken for the next request's reply.
+        wait goes on within the same deadline. After a frame that answers ``telegram`` but fails
+        ``expect``, the wait goes on for at most :data:`UNEXPECTED_REPLY_GRACE`, then the link
+        is closed and :class:`~grundfos_ble.exceptions.UnexpectedReply` raised.
+
+        A request that does not complete with a reply closes the link: replies carry no request
+        id, so a late answer on the same link would otherwise be taken for the next request's
+        reply.
         """
 
-        def accept(frame: bytes) -> bool:
+        def accept(frame: bytes) -> Verdict:
             reply = Telegram.decode_reply(frame)
             if reply.sd == SD_ERROR:
-                return True
-            return reply.answers(telegram) and (expect is None or expect(reply))
+                return Verdict.REPLY
+            if not reply.answers(telegram):
+                return Verdict.UNSOLICITED
+            if expect is None or expect(reply):
+                return Verdict.REPLY
+            return Verdict.MISMATCH
 
         with _translated():
             raw = await self._link.request(telegram.encode(), accept=accept, timeout=timeout)
@@ -270,6 +297,8 @@ class _translated:  # noqa: N801 - used as a context manager, reads like one
     ) -> None:
         if not isinstance(exc, ble_bond.LinkError):
             return
+        if isinstance(exc, ble_bond.MismatchedReply):
+            raise UnexpectedReply(str(exc), exc.frame) from exc
         mapped: GrundfosConnectionError
         if isinstance(exc, ble_bond.PairingRequired):
             mapped = PairingRequired(str(exc), exc.error_code)
