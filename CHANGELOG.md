@@ -7,6 +7,10 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
+## [0.7.0b2] - 2026-12-19
+
+Beta: reads the ALPHA3 (family 52, type 1).
+
 ### Added
 
 - `ALPHA3` profile (family 52, type 1), read-only. It reads flow and differential pressure from
@@ -321,7 +325,8 @@ Beta, so Home Assistant can record a pump this library doesn't support yet.
 - `grundfos_ble.testing`: a replay transport, a file format for recorded frames, and the
   recorded ALPHA2 GO frames as `FIXTURES`.
 
-[Unreleased]: https://github.com/83noit/grundfos-ble/compare/v0.7.0b1...HEAD
+[Unreleased]: https://github.com/83noit/grundfos-ble/compare/v0.7.0b2...HEAD
+[0.7.0b2]: https://github.com/83noit/grundfos-ble/compare/v0.7.0b1...v0.7.0b2
 [0.7.0b1]: https://github.com/83noit/grundfos-ble/compare/v0.6.0...v0.7.0b1
 [0.6.0]: https://github.com/83noit/grundfos-ble/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/83noit/grundfos-ble/compare/v0.4.0...v0.5.0
