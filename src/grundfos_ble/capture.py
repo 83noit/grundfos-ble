@@ -223,7 +223,13 @@ async def read_identity(
 
 
 async def read_all(pump: GrundfosPump, recorder: Recorder) -> dict[str, Any]:
-    """Read the measurements and every optional object; record why any could not be read."""
+    """Read the measurements and every optional object; record why any could not be read.
+
+    A read that costs the link (no answer, or a reply of another type) is noted and the link is
+    brought up again for the rest, as :func:`read_objects` does; after
+    :data:`MAX_SILENT_IN_A_ROW` lost links in a row, or when the link cannot be brought up
+    again, the rest are noted as not read.
+    """
     result: dict[str, Any] = {}
     errors: dict[str, str] = {}
     steps: tuple[tuple[str, Callable[[], Awaitable[Any]]], ...] = (
@@ -237,14 +243,30 @@ async def read_all(pump: GrundfosPump, recorder: Recorder) -> dict[str, Any]:
         ("energy_kwh", pump.read_energy_kwh),
         ("panel_setting", pump.read_panel_setting),
     )
-    for key, read in steps:
+    lost = 0
+    for index, (key, read) in enumerate(steps):
         recorder.label = key
         try:
             result[key] = plain(await read())
+            lost = 0
+            continue
         except GrundfosError as err:
             errors[key] = f"{type(err).__name__}: {err}"
-            if not pump.transport.is_connected:
-                break  # the link is gone; what was read so far still stands
+        if pump.transport.is_connected:
+            lost = 0
+            continue
+        lost += 1
+        rest = [later for later, _ in steps[index + 1 :]]
+        if lost >= MAX_SILENT_IN_A_ROW:
+            for later in rest:
+                errors[later] = f"not read: {lost} reads in a row lost the link"
+            break
+        try:
+            await pump.transport.connect()
+        except GrundfosConnectionError as gone:
+            for later in rest:
+                errors[later] = f"not read: {type(gone).__name__}: {gone}"
+            break
     if errors:
         result["errors"] = errors
     return result

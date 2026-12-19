@@ -163,3 +163,35 @@ async def test_a_lost_link_that_cannot_be_restored_notes_the_rest_as_not_asked()
     assert readings["answered"] == ["alpha3_process_values", "motor_state", "operation"]
     assert readings["errors"]["local_request"].startswith("RequestTimeout")
     assert readings["errors"]["control_mode_request"].startswith("not asked: ConnectionLost")
+
+
+def _get(ref: tuple[int, int]) -> bytes:
+    return Telegram.request(Apdu(10, 0, bytes((ref[0],)) + ref[1].to_bytes(2, "big"))).encode()
+
+
+async def test_a_supported_pump_capture_goes_on_after_a_lost_link() -> None:
+    transport = ReplayTransport(
+        [*load_fixture(FIXTURES / "measured-2026-11-09-full.hex"), IDENTITY, *STRINGS]
+    )
+    transport.silent_on.add(_get((88, 0)))  # the alarms: faults lose the link
+    recorder = Recorder(transport)
+    await recorder.connect()
+    capture = await record_capture(GrundfosPump(recorder), recorder)
+    assert capture.readings["errors"]["faults"].startswith("RequestTimeout")
+    assert {"measurements", "operation", "statistics", "energy_kwh"} <= capture.readings.keys()
+    assert capture.probe is not None  # the link was brought back for the probe too
+    assert transport.connects >= 2
+
+
+async def test_a_supported_pump_capture_stops_after_three_lost_links_in_a_row() -> None:
+    transport = ReplayTransport(
+        [*load_fixture(FIXTURES / "measured-2026-11-09-full.hex"), IDENTITY, *STRINGS]
+    )
+    for ref in ((88, 0), (90, 8), (86, 600)):  # faults, autonight, flow limiters
+        transport.silent_on.add(_get(ref))
+    recorder = Recorder(transport)
+    await recorder.connect()
+    capture = await record_capture(GrundfosPump(recorder), recorder, probe=False)
+    errors = capture.readings["errors"]
+    assert errors["statistics"] == "not read: 3 reads in a row lost the link"
+    assert "statistics" not in capture.readings

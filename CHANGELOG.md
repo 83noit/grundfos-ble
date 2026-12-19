@@ -36,6 +36,9 @@ the API or change defaults; a patch release only fixes bugs.
   when no matching reply follows within a second (ble-bond's `mismatch_grace`) the request ends
   with `UnexpectedReply` and closes the link, as a timeout does. The capability probe brings
   the link up again after one, as it does after a timeout.
+- A capture of a supported pump stopped at the first read that lost the link (no answer, or now
+  a reply of another type) and skipped the capability probe. It now brings the link up again
+  and goes on, until three reads in a row lose it.
 
 ## [0.6.0] - 2026-12-02
 
