@@ -8,7 +8,7 @@
 An async, typed Python library for Grundfos circulator pumps that talk **GENIbus over
 Bluetooth LE**. GENIbus is Grundfos's own protocol for reading and setting up its pumps. The
 supported pumps are the **ALPHA2 GO**, the **ALPHA HWR** (family 52, type 7, for example
-an ALPHA 15-58F) and, in beta, the **ALPHA3** (family 52, type 1).
+an ALPHA 15-58F) and the **ALPHA3** (family 52, type 1, for example an ALPHA3 25-40 180).
 
 The message layer doesn't care how the bytes travel, and each pump's list of values is plain
 data. That should make related Grundfos Bluetooth pumps (SCALA1) easier to add later, but none
@@ -26,9 +26,8 @@ it works with.
 
 **Safety.** A circulator pump is part of your heating. This release only reads, but later
 releases will be able to change how the pump runs, and wrong settings can stop the water
-moving. The library has been tested on one ALPHA2 GO, on ALPHA HWRs of two owners and on one ALPHA3's
-recording, and comes
-with no warranty (see the [licence](https://github.com/83noit/grundfos-ble/blob/main/LICENSE)).
+moving. The library has been tested on one ALPHA2 GO, on ALPHA HWRs of two owners and on one
+owner's ALPHA3, and comes with no warranty (see the [licence](https://github.com/83noit/grundfos-ble/blob/main/LICENSE)).
 Use it at your own risk.
 
 ## What it does
@@ -216,7 +215,9 @@ A recording from one ALPHA HWR (an ALPHA 15-58F) matches what the Grundfos GO ap
 it, and its owner has it running in Home Assistant. Recordings from two more ALPHA HWRs, on older
 and newer pump software, cover both versions of the motor-state object (2 and 3), which share one
 layout. A recording from one ALPHA3 (a 25-40 180) matches what the GO app showed for flow, head,
-power, speed, energy and operating hours; the ALPHA3 keeps flow and pressure in its own object
+power, speed, energy and operating hours, and its owner has it running in Home Assistant.
+Recordings from an ALPHA3 25-60 180 show the same objects, but haven't been checked against the
+app. The ALPHA3 keeps flow and pressure in its own object
 (93/289) and has no temperatures, panel or flow-limiter objects. Nothing has been tried on other
 pump families.
 

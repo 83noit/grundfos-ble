@@ -7,6 +7,12 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
+Everything in 0.7.0b1 and 0.7.0b2 below. The ALPHA3 support is confirmed in Home Assistant by
+the owner of the ALPHA3 25-40 180 the recording came from
+([ha-grundfos-ble#13](https://github.com/83noit/ha-grundfos-ble/issues/13)). Plus:
+
 ### Added
 
 - The recording of an ALPHA3 25-40 180 in `testdata/alpha3`, checked against the Grundfos GO
@@ -331,7 +337,8 @@ Beta, so Home Assistant can record a pump this library doesn't support yet.
 - `grundfos_ble.testing`: a replay transport, a file format for recorded frames, and the
   recorded ALPHA2 GO frames as `FIXTURES`.
 
-[Unreleased]: https://github.com/83noit/grundfos-ble/compare/v0.7.0b2...HEAD
+[Unreleased]: https://github.com/83noit/grundfos-ble/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/83noit/grundfos-ble/compare/v0.7.0b2...v0.7.0
 [0.7.0b2]: https://github.com/83noit/grundfos-ble/compare/v0.7.0b1...v0.7.0b2
 [0.7.0b1]: https://github.com/83noit/grundfos-ble/compare/v0.6.0...v0.7.0b1
 [0.6.0]: https://github.com/83noit/grundfos-ble/compare/v0.5.0...v0.6.0
