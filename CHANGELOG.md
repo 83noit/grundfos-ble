@@ -37,6 +37,7 @@ how they will work, tested against a simulated pump only.
 - The setpoint range check compared whole units, so for constant flow (in m³/s) it let every
   realistic value through, zero and negative ones included. It was never reachable, as writes are
   off.
+- A constant-flow setpoint past a flow limiter that is on is refused.
 - A setpoint is refused when the pump's limits aren't available, and a flow limit is checked
   against the pump's range.
 

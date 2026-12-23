@@ -157,6 +157,9 @@ class PumpWriter:
             before = await self._pump.read_operation()
             if minimum is not None:
                 await self._check_stored_setpoint(control, mode, minimum)
+            if control.flow_setpoint and control.setpoint is not None:
+                stored = (await self._pump.get_object(control.setpoint)).data
+                await self._check_flow_limiters(objects.read_f32(stored, 2))
             if before.control_mode == mode and not force:
                 return WriteResult(WriteOutcome.UNCHANGED, before, before)
             _require_ready(before)
@@ -174,6 +177,8 @@ class PumpWriter:
             before = await self._pump.read_operation()
             limits = control.limits.decode((await self._pump.get_object(control.limits)).data)
             target = _within(value, limits["min"], limits["max"], "setpoint")
+            if control.flow_setpoint:
+                await self._check_flow_limiters(target)
             current = await self._editable(control.setpoint)
             data = encode_user_setpoint(current, target)
             was_running = before.control_mode == mode
@@ -280,6 +285,27 @@ class PumpWriter:
             raise WriteRefused(
                 f"control mode {mode} would run at its stored setpoint {stored}, below {minimum}"
             )
+
+    async def _check_flow_limiters(self, flow: float | None) -> None:
+        """Refuse a flow setpoint past a limiter that is on; the pump would not reach it."""
+        if not self._pump.profile.controls.flow_limiters:
+            return
+        if flow is None:
+            raise WriteRefused("the pump has no stored flow setpoint to hold to its limiters")
+        for name in ("max", "min"):
+            spec = self._pump.spec(f"{name}_flow_limiter")
+            limiter = spec.decode((await self._pump.get_object(spec)).data)
+            if not limiter["enabled"]:
+                continue
+            limit = limiter["limit_m3s"]
+            if limit is None or not math.isfinite(limit):
+                raise WriteRefused(f"the {name} flow limiter is on without a usable limit")
+            slack = _LIMIT_TOLERANCE * limit
+            if flow > limit + slack if name == "max" else flow < limit - slack:
+                raise WriteRefused(
+                    f"flow setpoint {flow * SECONDS_PER_HOUR:.4g} m³/h is past the {name} flow "
+                    f"limiter, on at {limit * SECONDS_PER_HOUR:.4g} m³/h"
+                )
 
     # -- the write ---------------------------------------------------------------------------
 

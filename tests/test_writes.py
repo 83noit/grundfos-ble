@@ -74,7 +74,10 @@ async def test_a_setpoint_is_written_as_the_go_app_does(sim, pump) -> None:
 async def test_state_and_limits_are_read_before_anything_is_written(sim, pump) -> None:
     await pump.set_setpoint(CF, 1.0 * M3H)
     first_set = next(i for i, line in enumerate(sim.log) if line.startswith("SET"))
-    assert set(sim.log[:first_set]) == {"GET 86/8", "GET 86/39", "GET 86/40", "GET 86/10"}
+    assert set(sim.log[:first_set]) == {
+        *("GET 86/8", "GET 86/39", "GET 86/40", "GET 86/10"),
+        *("GET 86/600", "GET 86/601"),
+    }
 
 
 @pytest.mark.parametrize(
@@ -400,6 +403,59 @@ async def test_limiters_cannot_cross(sim, pump) -> None:
     with pytest.raises(WriteRefused, match="conflicts"):
         await pump.set_flow_limiter(maximum=True, enabled=True, limit_m3h=1.8)
     assert sim.sets == []
+
+
+def _limit(sim: SimulatedPump, ref: str, limit_m3h: float, *, enabled: bool = True) -> None:
+    sim.put(ref, encode_flow_limiter(sim.data(ref), enabled, limit_m3h * M3H))
+
+
+async def test_a_flow_setpoint_past_an_active_limiter_is_refused(sim, pump) -> None:
+    _limit(sim, "86/600", 2.0)
+    _limit(sim, "86/601", 1.0)
+    for flow, name in ((2.1, "max"), (0.9, "min")):
+        with pytest.raises(WriteRefused, match=f"past the {name} flow limiter"):
+            await pump.set_setpoint(CF, flow * M3H)
+    assert sim.sets == []
+    for flow in (1.0, 1.5, 2.0):  # the limits themselves are allowed
+        assert (await pump.set_setpoint(CF, flow * M3H)).outcome is WriteOutcome.APPLIED
+
+
+async def test_a_limiter_that_is_off_does_not_bound_the_setpoint(sim, pump) -> None:
+    _limit(sim, "86/600", 2.0, enabled=False)
+    _limit(sim, "86/601", 1.4, enabled=False)
+    for flow in (3.0, 0.5):
+        assert (await pump.set_setpoint(CF, flow * M3H)).outcome is WriteOutcome.APPLIED
+
+
+@pytest.mark.parametrize(("ref", "limit"), [("86/600", 2.0), ("86/601", 3.0)])
+async def test_constant_flow_is_refused_when_its_stored_setpoint_is_past_a_limiter(
+    sim, pump, ref, limit
+) -> None:
+    _limit(sim, ref, limit)  # the pump holds 2.6 m³/h
+    with pytest.raises(WriteRefused, match="flow limiter"):
+        await pump.set_control_mode(CF)
+    assert sim.sets == []
+
+
+async def test_an_unusable_or_unreadable_limiter_refuses_a_flow_setpoint(sim, pump) -> None:
+    data = sim.data("86/600")
+    sim.put("86/600", data[:1] + b"\x01" + bytes.fromhex("7fffffff") + data[6:])
+    with pytest.raises(WriteRefused, match="without a usable limit"):
+        await pump.set_setpoint(CF, 1.5 * M3H)
+    del sim.objects["86/600"]
+    with pytest.raises(NotSupported):
+        await pump.set_setpoint(CF, 1.5 * M3H)
+    data = sim.data("86/40")
+    sim.put("86/40", data[:2] + bytes.fromhex("7fffffff") + data[6:])
+    with pytest.raises(WriteRefused, match="no stored flow setpoint"):
+        await pump.set_control_mode(CF)
+    assert sim.sets == []
+
+
+async def test_a_limiter_leaves_pressure_and_speed_setpoints_alone(sim, pump) -> None:
+    _limit(sim, "86/600", 1.5)
+    assert (await pump.set_setpoint(CC, 3500.0)).outcome is WriteOutcome.APPLIED
+    assert (await pump.set_control_mode(CP)).outcome is WriteOutcome.APPLIED
 
 
 async def test_the_other_limiters_range_is_refused(sim, pump) -> None:

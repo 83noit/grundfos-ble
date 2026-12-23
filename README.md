@@ -178,6 +178,9 @@ How the disabled write methods behave, so far only against a simulated pump:
 - Each pump's profile says what may be written. The ALPHA2 GO takes control modes, setpoints, flow
   limiters and AutoNight; the ALPHA3 takes control modes, the constant-pressure setpoint and
   AutoNight; the ALPHA HWR takes nothing yet. No pump takes start, stop or alarm reset.
+- A constant-flow setpoint past a flow limiter that is on is refused, and so is switching to
+  constant flow with such a setpoint stored. Pressure and speed setpoints can't be compared with a
+  flow limit; the pump applies its limiter by itself.
 - The value must be inside the range the pump itself reports. If the range can't be read, or the
   pump is stopped or under another control source, you get `WriteRefused` and nothing is sent.
 - A write is sent once and never repeated. If the acknowledgement is lost, the library reconnects

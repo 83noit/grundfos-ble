@@ -674,7 +674,11 @@ OPTIONAL_OBJECTS: tuple[ObjectSpec, ...] = (
 
 
 def _with_setpoint(mode: ControlMode) -> ModeControl:
-    return ModeControl(setpoint=USER_SETPOINTS[mode], limits=FACTORY_LIMITS[mode])
+    return ModeControl(
+        setpoint=USER_SETPOINTS[mode],
+        limits=FACTORY_LIMITS[mode],
+        flow_setpoint=mode == ControlMode.CONSTANT_FLOW,
+    )
 
 
 ALPHA2_GO_CONTROLS = Controls(

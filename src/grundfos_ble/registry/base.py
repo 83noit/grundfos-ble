@@ -114,6 +114,8 @@ class ModeControl:
     setpoint: ObjectSpec | None = None
     limits: ObjectSpec | None = None
     """The object holding the setpoint's allowed range."""
+    flow_setpoint: bool = False
+    """The setpoint is a flow (m³/s), so an active flow limiter bounds it directly."""
 
 
 @dataclass(frozen=True, slots=True)

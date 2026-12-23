@@ -474,8 +474,9 @@ class GrundfosPump:
 
         The pump then runs ``mode`` at the setpoint it has stored for it. ``minimum``, in wire
         units, refuses the change when that stored setpoint is lower; a mode without a setpoint
-        (AUTOADAPT) is refused too when it is given. ``force`` sends the write even when the
-        pump already runs ``mode``.
+        (AUTOADAPT) is refused too when it is given. Constant flow is refused when its stored
+        setpoint is past a flow limiter that is on. ``force`` sends the write even when the pump
+        already runs ``mode``.
 
         Raises :class:`WriteRefused` when nothing was sent and :class:`WriteFailed` otherwise.
         """
@@ -489,7 +490,9 @@ class GrundfosPump:
 
         This also selects ``mode`` if the pump runs another one; the pump then runs at the
         mode's old setpoint for the moment between the two writes. ``value`` must be inside the
-        range the pump reports. ``force`` sends the write even when nothing would change.
+        range the pump reports, and a constant-flow setpoint inside the flow limiters that are
+        on. In the other modes a limiter can't be compared with the setpoint; the pump applies it
+        by itself. ``force`` sends the write even when nothing would change.
 
         Raises :class:`WriteRefused` when nothing was sent and :class:`WriteFailed` otherwise,
         whose ``outcome`` tells a changed mode with an unchanged setpoint (PARTIAL).
