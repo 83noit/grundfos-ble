@@ -1,7 +1,8 @@
 """Command line: find a pump, pair with it, read it, and record what it says.
 
-Every command is read-only. There is no command that writes to the pump and none that sends
-arbitrary bytes: ``get`` only builds class-10 GET requests. The pump must already be bonded
+Every command but ``write-test`` is read-only, and none sends arbitrary bytes: ``get`` only
+builds class-10 GET requests. ``write-test`` changes the pump's settings and puts them back, once
+its owner has read a warning and typed a confirmation. The pump must already be bonded
 with this computer's Bluetooth adapter, or be paired with ``pair``, which needs a press of the
 pump's Bluetooth button.
 
@@ -16,6 +17,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import signal
 import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -41,12 +43,13 @@ from grundfos_ble.genibus.telegram import Telegram
 from grundfos_ble.pump import GrundfosPump
 from grundfos_ble.registry import alpha2go
 from grundfos_ble.transport import BleTransport
+from grundfos_ble.write_test import WARNING, restore, run_write_test, saved_settings
 
 if TYPE_CHECKING:
     from bleak.backends.device import BLEDevice
     from bleak.backends.scanner import AdvertisementData
 
-DESCRIPTION = "Find a Grundfos pump, pair with it, read it and record what it says (read-only)."
+DESCRIPTION = "Find a Grundfos pump, pair with it, read it, record it, and test writing to it."
 SCAN_SECONDS = 8.0
 BUTTON_WAIT_SECONDS = 60.0
 WATCH_SECONDS = 60.0
@@ -352,6 +355,58 @@ async def _capture(args: argparse.Namespace) -> int:
     return 0
 
 
+def _say(text: str) -> None:
+    # A closed terminal must not keep the settings from being put back.
+    with contextlib.suppress(OSError, ValueError):
+        print(text, flush=True)
+
+
+async def _ask(prompt: str) -> str:
+    """Read a line in a way Ctrl-C can end: a thread in ``input`` would keep the program alive."""
+    loop = asyncio.get_running_loop()
+    ready = asyncio.Event()
+    try:
+        loop.add_reader(sys.stdin, ready.set)
+    except (NotImplementedError, OSError, ValueError):  # Windows, or not a terminal
+        try:
+            return await asyncio.to_thread(input, prompt)
+        except EOFError:
+            return ""
+    try:
+        print(prompt, end="", flush=True)
+        await ready.wait()
+        return sys.stdin.readline()
+    finally:
+        loop.remove_reader(sys.stdin)
+
+
+async def _write_test(args: argparse.Namespace) -> int:
+    report = Path(args.file)
+    saved = saved_settings(report)
+    if args.restore:
+        if not await asyncio.to_thread(saved.exists):
+            raise GrundfosError(f"nothing to put back: there is no {saved}")
+    else:
+        _say(WARNING)
+        if await asyncio.to_thread(saved.exists):
+            raise GrundfosError(f"an earlier test was cut short ({saved}); run it with --restore")
+        if await asyncio.to_thread(report.exists):
+            raise GrundfosError(f"{report} exists already; name another file")
+    # A closed terminal or a kill is an interruption too: the settings go back first.
+    if (task := asyncio.current_task()) is not None:
+        for name in ("SIGHUP", "SIGTERM"):
+            with contextlib.suppress(AttributeError, NotImplementedError, RuntimeError):
+                asyncio.get_running_loop().add_signal_handler(getattr(signal, name), task.cancel)
+    async with _connected(args) as (_pump, recorder):
+        if args.restore:
+            done = await restore(recorder, args.address, report, say=_say, ask=_ask)
+        else:
+            done = await run_write_test(
+                recorder, args.address, report, include_stop=args.include_stop, say=_say, ask=_ask
+            )
+    return 0 if done else 1
+
+
 # --- Entry point --------------------------------------------------------------------------------
 
 
@@ -411,6 +466,15 @@ def build_parser() -> argparse.ArgumentParser:
     capture.add_argument("file", help="fixture file to write")
     capture.add_argument("--note", help="a comment line to add, e.g. the pump's display")
     _private_flag(capture, "record")
+    write_test = add(
+        "write-test", _write_test, "CHANGES THE PUMP: try each setting, then put it all back"
+    )
+    write_test.add_argument("file", help="report file to write")
+    how = write_test.add_mutually_exclusive_group()
+    how.add_argument("--include-stop", action="store_true", help="also stop and start the pump")
+    how.add_argument(
+        "--restore", action="store_true", help="put back what a test that was cut short changed"
+    )
     return parser
 
 
@@ -423,7 +487,7 @@ def main(argv: list[str] | None = None) -> int:
         logging.getLogger("grundfos_ble").setLevel(logging.DEBUG)
     try:
         return int(asyncio.run(args.handler(args)))
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, asyncio.CancelledError):
         return EXIT_INTERRUPTED
     except (GrundfosError, BleakError) as err:
         print(f"{type(err).__name__}: {err}", file=sys.stderr)

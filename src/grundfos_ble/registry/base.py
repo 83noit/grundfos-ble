@@ -146,6 +146,8 @@ class Profile:
     type: int
     objects: dict[str, ObjectSpec]
     controls: Controls = field(default_factory=Controls)
+    may_rest: bool = False
+    """Whether its motor can stand still by itself while the pump runs normally."""
 
     def matches(self, family: int, type_: int) -> bool:
         """Return True when the advertised or read identity belongs to this profile."""

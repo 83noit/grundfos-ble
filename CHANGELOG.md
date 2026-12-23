@@ -7,8 +7,8 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
-Writes are still off in this release: every write method raises `NotSupported`. What changed is
-how they will work, tested against a simulated pump and on one ALPHA2 GO.
+Writes are still off in this release: every write method raises `NotSupported`. The new
+`write-test` command is the only thing that writes. What changed is how writes will work, tested against a simulated pump and on one ALPHA2 GO.
 
 ### Added
 
@@ -21,6 +21,8 @@ how they will work, tested against a simulated pump and on one ALPHA2 GO.
   only.
 - `WritePermissions`: what a pump's owner allows, per control mode (each with a minimum setpoint)
   and for flow limiters, AutoNight, start and stop. Nothing is allowed by default.
+- `grundfos-ble write-test`: tries each setting an ALPHA2 GO or ALPHA3 offers, a little at a time,
+  puts everything back and writes a report you can share. It warns and asks first.
 - A recording of an ALPHA2 GO XX-75's setpoints, their limits and the flow limiter ranges.
 
 ### Changed

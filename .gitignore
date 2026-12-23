@@ -27,5 +27,9 @@ result
 .env.*
 .envrc
 
+# Settings saved by `grundfos-ble write-test`: they hold the pump's address
+*.settings.json
+*.settings.json.tmp
+
 # macOS
 .DS_Store

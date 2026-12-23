@@ -14,8 +14,8 @@ The message layer doesn't care how the bytes travel, and each pump's list of val
 data. That should make related Grundfos Bluetooth pumps (SCALA1) easier to add later, but none
 works yet.
 
-**This is an early, read-only release.** It reads what the pump is doing and its settings. It
-can't change anything on the pump yet.
+**This is an early, read-only release.** It reads what the pump is doing and its settings. The
+only thing that changes a pump is a [write test](#testing-writes-on-your-pump) you start yourself.
 
 It was written for the Home Assistant integration
 [ha-grundfos-ble](https://github.com/83noit/ha-grundfos-ble), but it doesn't need Home
@@ -109,8 +109,8 @@ device comes from the Bluetooth integration, and Home Assistant picks the proxy.
 ## Command line
 
 `grundfos-ble` talks to a pump through your computer's own Bluetooth adapter. (It can't use an
-ESPHome proxy: only Home Assistant can reach those.) Every command only reads. None of them
-writes to the pump, and none sends raw bytes you type in.
+ESPHome proxy: only Home Assistant can reach those.) Every command except `write-test` only
+reads, and none sends raw bytes you type in.
 
 ```console
 $ grundfos-ble scan                      # pumps nearby, with their advertisement flags
@@ -137,6 +137,33 @@ terminal needs Bluetooth permission (System Settings → Privacy & Security → 
 during `pair` macOS asks whether to connect to the pump: say yes before the button window
 closes. The pump only takes one connection at a time, so close the GO app and pause Home
 Assistant (disable the integration entry) while you use the command line.
+
+### Testing writes on your pump
+
+`write-test` checks that your pump accepts changes, and helps this library support more pumps. **It
+changes how the pump runs for a few minutes**, then puts every setting back and checks that the
+motor turns:
+
+```console
+$ grundfos-ble write-test AA:BB:CC:DD:EE:FF report.txt
+$ grundfos-ble write-test AA:BB:CC:DD:EE:FF report.txt --include-stop
+$ grundfos-ble write-test AA:BB:CC:DD:EE:FF report.txt --restore   # if a test was cut short
+```
+
+Only run it when nothing depends on the pump: turn off, and let cool, every heat source that needs
+it to carry heat away. The command starts with the full warning, reads the pump, lists each change
+and waits for you to type `TEST`. It moves each setpoint by a twentieth of its range (up
+when it can), tries each control mode, the flow limiters and AutoNight, and with `--include-stop`
+stops and starts the pump. It all happens in one go, and you don't have to cut the pump's power.
+
+If something fails or you press Ctrl-C, it still puts the settings back. If it can't, because the
+pump is out of range for example, it tells you so and `--restore` does it later. The report holds
+the readings and every message sent and received. It leaves out the serial number, production
+code, the pump's name and its address, so you can share it. Don't share the `.settings.json` file
+that appears next to it while the test runs: it holds the address.
+
+An ALPHA HWR can rest by itself, between two temperatures or outside its weekly schedule. If its
+motor stands still at the end, the test says so and doesn't pass: run it again when the pump turns.
 
 ## Pairing, in one paragraph
 
@@ -205,10 +232,12 @@ How the disabled write methods behave:
 - A write is sent once and never repeated. If the acknowledgement is lost, the library reconnects
   and reads what the pump holds.
 - The result comes from reading the pump back: applied, or adjusted when the pump holds or runs
-  another value. If a setpoint fails after the control mode changed and the mode's old setpoint is
-  below your minimum, the library goes back to the previous mode. Otherwise you get `WriteFailed`, whose `outcome` says whether the pump refused
-  it, changed only the control mode, or couldn't be confirmed. If you cancel a write, read the
-  pump before trying again.
+  another value. Otherwise you get `WriteFailed`, whose `outcome` says whether the pump refused it,
+  changed only the control mode, took a value below your minimum, or couldn't be confirmed.
+- If a new control mode would be left running below your minimum, the library goes back to the
+  previous mode, unless someone stopped the pump or chose another mode meanwhile. If you cancel
+  such a write, it finishes first, which can take some seconds. After cancelling any other write,
+  read the pump before trying again.
 
 Reads have a limit too: the advertisement parser only checks the length, not the `03 01 00`
 prefix.

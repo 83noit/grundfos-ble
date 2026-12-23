@@ -202,11 +202,13 @@ async def test_the_recorder_never_writes() -> None:
         await recorder.send(Telegram.request(Apdu(3, 2, b"\x05")))
 
 
-def test_no_command_writes() -> None:
-    """Guard: the command line offers reads only (no start, stop, set or raw send)."""
+def test_only_the_write_test_writes() -> None:
+    """Guard: everything else only reads (no start, stop, set or raw send)."""
     parser = cli.build_parser()
     commands = parser._subparsers._group_actions[0].choices  # type: ignore[union-attr]
-    assert set(commands) == {"scan", "pair", "info", "read", "probe", "get", "watch", "capture"}
+    assert set(commands) == {"scan", "pair", "info", "read", "probe", "get", "watch", "capture"} | {
+        "write-test"
+    }
 
 
 def test_advertisement_scans_pass_no_service_filter() -> None:

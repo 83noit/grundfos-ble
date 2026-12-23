@@ -36,8 +36,12 @@ class SimulatedPump:
     objects: dict[str, tuple[int, int, bytes]]
     """Type, version and data by reference."""
     connected: bool = True
+    seized: bool = False
+    """Take every write, but never turn once stopped."""
     night_lingers: int = 0
     """How many readings after AutoNight is switched off still show it in charge."""
+    turns_after: int = 0
+    """How many readings after a START still show a motor at rest."""
     type: int = 6
     """The pump type it reports: 6 is an ALPHA2 GO."""
     connects: int = 0
@@ -74,7 +78,9 @@ class SimulatedPump:
     """One extra frame of another object ahead of the next SET's acknowledgement."""
     _stale: dict[str, tuple[int, int, bytes]] | None = None
     _stale_reads: int = 0
+    _rest: int = 0
     _night_left: int | None = None
+    _stopped_once: bool = False
 
     @classmethod
     def from_exchanges(cls, *recordings: list[Exchange]) -> SimulatedPump:
@@ -182,6 +188,8 @@ class SimulatedPump:
             running = self.data(RUNNING)
             source = running[0] if self.command_source is None else self.command_source
             self.put(RUNNING, bytes((source, int(name == "STOP"))) + running[2:])
+            self._rest = self.turns_after if name == "START" else 0
+            self._stopped_once = True
             self._run()
             if name in self.alter:
                 self.put(RUNNING, self.alter[name](self.data(RUNNING)))
@@ -207,7 +215,15 @@ class SimulatedPump:
         if ref not in objects:
             return b"\x04"
         kind, version, data = objects[ref]
+        if ref == "87/69" and not self._turns():
+            data = data[:20] + bytes(4) + data[24:]
         return ObjectHeader(0, kind, version, len(data)).encode() + data
+
+    def _turns(self) -> bool:
+        if self.data(RUNNING)[1] == 1 or (self.seized and self._stopped_once):
+            return False
+        self._rest -= 1
+        return self._rest < 0
 
     def _set(self, ref: str, payload: bytes) -> bytes | None:
         if ref in self.lose_request:
