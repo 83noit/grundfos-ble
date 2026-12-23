@@ -147,8 +147,12 @@ class Profile:
     objects: dict[str, ObjectSpec]
     controls: Controls = field(default_factory=Controls)
     writes_enabled: bool = False
-    """Whether this release writes to this pump. Turned on once an owner's write test has passed
-    on a real one; until then only that test uses ``controls``."""
+    """Whether this release changes this pump's settings: control mode, setpoints, flow limiters and
+    AutoNight. Turned on once an owner's write test has passed on a real one; until then only that
+    test uses ``controls``."""
+    start_stop_enabled: bool = False
+    """Whether this release starts and stops this pump. Turned on separately, once a write test
+    with ``--include-stop`` has passed: a pump can take its settings and still not start again."""
     may_rest: bool = False
     """Whether its motor can stand still by itself while the pump runs normally."""
 

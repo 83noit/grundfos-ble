@@ -729,6 +729,7 @@ ALPHA2_GO = Profile(
     },
     controls=ALPHA2_GO_CONTROLS,
     writes_enabled=True,
+    start_stop_enabled=True,
 )
 """The ALPHA2 GO (family 52, type 6). Its write test passed on an XX-75 on 2026-12-23."""
 

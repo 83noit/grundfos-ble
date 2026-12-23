@@ -197,7 +197,8 @@ where each item comes from, is in
 **Writing is new, and only switched on for the ALPHA2 GO.** One XX-75 passed the whole write test on
 2026-12-23. The ALPHA3 and ALPHA HWR writes come from other projects' recordings and measurements,
 and have only been tried against a simulated pump here, so their write methods raise `NotSupported`
-until an owner's test passes. A pump only takes the changes you allow, so upgrading never starts
+until an owner's test passes. Starting and stopping are switched on separately, once a test with
+`--include-stop` has passed. A pump only takes the changes you allow, so upgrading never starts
 writes by itself:
 
     pump = GrundfosPump(

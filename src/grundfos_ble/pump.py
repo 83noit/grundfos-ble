@@ -220,7 +220,8 @@ class GrundfosPump:
         """What this pump was created to allow; fixed for its lifetime.
 
         Writes also need a pump this release writes to
-        (:attr:`~grundfos_ble.registry.base.Profile.writes_enabled`).
+        (:attr:`~grundfos_ble.registry.base.Profile.writes_enabled`, and
+        :attr:`~grundfos_ble.registry.base.Profile.start_stop_enabled` to start and stop it).
         """
         return self._permissions
 
@@ -458,6 +459,14 @@ class GrundfosPump:
         if not self.profile.writes_enabled:
             raise NotSupported(f"writing to an {self.profile.name} is not enabled in this release")
 
+    def _refuse_start_stop(self) -> None:
+        if not self._identified:
+            raise WriteRefused("which pump this is isn't known; call read_identity() first")
+        if not self.profile.start_stop_enabled:
+            raise NotSupported(
+                f"starting and stopping an {self.profile.name} is not enabled in this release"
+            )
+
     async def set_control_mode(self, mode: ControlMode, *, force: bool = False) -> WriteResult:
         """Change the control mode and confirm it.
 
@@ -516,7 +525,7 @@ class GrundfosPump:
         reported while stopped. A stopped pump reports a setpoint of 0, so check
         ``operation.setpoint`` to see what it runs at.
         """
-        self._refuse_writes()
+        self._refuse_start_stop()
         return await self._writer.set_running(True)
 
     async def stop(self) -> WriteResult:
@@ -527,7 +536,7 @@ class GrundfosPump:
         pump when circulation is needed: it would have power and not turn. Refused unless the
         pump runs normally under its own control.
         """
-        self._refuse_writes()
+        self._refuse_start_stop()
         return await self._writer.set_running(False)
 
 

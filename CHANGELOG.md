@@ -7,6 +7,11 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
+### Changed
+
+- Starting and stopping a pump is switched on by its own `Profile.start_stop_enabled`, no longer by
+  `writes_enabled`. Nothing changes for the ALPHA2 GO, which has both.
+
 ## [0.8.0b1] - 2026-12-23
 
 Beta. This is the first release that can change a pump's settings: an ALPHA2 GO's, and only the ones

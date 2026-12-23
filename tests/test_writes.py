@@ -45,8 +45,8 @@ CP, PP = ControlMode.CONSTANT_PRESSURE, ControlMode.PROPORTIONAL_PRESSURE
 CC, CF = ControlMode.CONSTANT_CURVE, ControlMode.CONSTANT_FLOW
 M3H = 1 / 3600
 # As a release would once an owner's test has passed.
-ALPHA3 = replace(ALPHA3_OFF, writes_enabled=True)
-ALPHA_HWR = replace(ALPHA_HWR_OFF, writes_enabled=True)
+ALPHA3 = replace(ALPHA3_OFF, writes_enabled=True, start_stop_enabled=True)
+ALPHA_HWR = replace(ALPHA_HWR_OFF, writes_enabled=True, start_stop_enabled=True)
 ADAPT = (ControlMode.CP_AUTOADAPT, ControlMode.PP_AUTOADAPT, ControlMode.AUTOADAPT_COMBINED)
 ALL = WritePermissions(
     modes={CP: 1.0, PP: 1.0, CC: 1.0, CF: 1e-9, **dict.fromkeys(ADAPT)},
@@ -777,6 +777,25 @@ async def test_an_alpha_hwr_setpoint_goes_to_its_own_object_only(sim) -> None:
 
 def test_only_pumps_whose_write_test_passed_are_written_to() -> None:
     assert {p.name for p in alpha2go.PROFILES if p.writes_enabled} == {"ALPHA2 GO"}
+    assert {p.name for p in alpha2go.PROFILES if p.start_stop_enabled} == {"ALPHA2 GO"}
+
+
+async def test_settings_can_be_switched_on_without_start_and_stop(sim) -> None:
+    """After a write test that passed without --include-stop."""
+    pump = GrundfosPump(sim, replace(ALPHA_HWR_OFF, writes_enabled=True), permissions=ALL)
+    assert (await pump.set_setpoint(CC, 3100.0)).outcome is WriteOutcome.APPLIED
+    sim.sets.clear()
+    for command in (pump.stop, pump.start):
+        with pytest.raises(NotSupported, match="starting and stopping an ALPHA HWR"):
+            await command()
+    assert sim.sets == []
+
+
+async def test_start_and_stop_do_not_switch_the_settings_on(sim) -> None:
+    pump = GrundfosPump(sim, replace(ALPHA_HWR_OFF, start_stop_enabled=True), permissions=ALL)
+    with pytest.raises(NotSupported, match="writing to an ALPHA HWR"):
+        await pump.set_setpoint(CC, 3100.0)
+    assert sim.sets == []
 
 
 # --- One at a time -------------------------------------------------------------------------------
