@@ -7,9 +7,11 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
-This release can change an ALPHA2 GO's settings, if you allow it; by default nothing is allowed. One
-ALPHA2 GO passed the whole write test. The ALPHA3 and ALPHA HWR stay read-only until an owner's
-`write-test` passes.
+## [0.8.0b1] - 2026-12-23
+
+Beta. This is the first release that can change a pump's settings: an ALPHA2 GO's, and only the ones
+you allow. By default nothing is allowed. One ALPHA2 GO XX-75 passed the whole write test. The
+ALPHA3 and ALPHA HWR stay read-only until an owner's `write-test` passes.
 
 ### Added
 
@@ -20,16 +22,19 @@ ALPHA2 GO passed the whole write test. The ALPHA3 and ALPHA HWR stay read-only u
 - `WriteResult` and `WriteOutcome`, returned by the write methods, and the exceptions
   `WriteRefused` (nothing was sent) and `WriteFailed` (sent, but refused, half applied or
   unconfirmed).
-- `start()` and `stop()` return a `WriteResult` once the pump reports the new state, on the ALPHA2 GO
-  only.
+- `start()` and `stop()` return a `WriteResult` once the pump reports the new state. A pump stopped
+  this way stays stopped, even after a power cut (measured on an ALPHA2 GO).
 - `WritePermissions`: what a pump's owner allows, per control mode (each with a minimum setpoint)
   and for flow limiters, AutoNight, start and stop. Nothing is allowed by default.
-- `grundfos-ble write-test`: tries each setting an ALPHA2 GO, ALPHA3 or ALPHA HWR offers, a little at a time,
-  puts everything back and writes a report you can share. It warns and asks first.
+- `grundfos-ble write-test`: tries each setting an ALPHA2 GO, ALPHA3 or ALPHA HWR offers, a little
+  at a time, puts everything back and writes a report you can share. It warns and asks first.
 - A recording of an ALPHA2 GO XX-75's setpoints, their limits and the flow limiter ranges.
 
 ### Changed
 
+- **Breaking:** the write methods need `permissions=WritePermissions(...)`, and work on the ALPHA2 GO.
+- If a new control mode would be left running below its minimum, the library goes back to the
+  previous one, unless someone changed the pump meanwhile.
 - Nothing is written before `read_identity()` has said which pump it is, unless you gave a profile.
 - Writes are confirmed by reading the pump back, sent once and never repeated, and refused while
   the pump is stopped or under another control source.
@@ -38,7 +43,8 @@ ALPHA2 GO passed the whole write test. The ALPHA3 and ALPHA HWR stay read-only u
 
 ### Removed
 
-- `WRITES_ENABLED`, replaced by `Profile.writes_enabled`, so that writing is switched on pump by pump.
+- `WRITES_ENABLED`, replaced by `Profile.writes_enabled`, so that writing is switched on pump by
+  pump.
 - `GrundfosPump(allow_writes=...)`, replaced by `permissions=WritePermissions(...)`.
 - `GrundfosPump.command()` and `reset_alarm()`: no pump is known to take an alarm reset.
 - `GrundfosPump.set_object()`, which could have written any bytes to any object, and
@@ -47,8 +53,8 @@ ALPHA2 GO passed the whole write test. The ALPHA3 and ALPHA HWR stay read-only u
 ### Fixed
 
 - The setpoint range check compared whole units, so for constant flow (in m³/s) it let every
-  realistic value through, zero and negative ones included. It was never reachable, as writes are
-  off.
+  realistic value through, zero and negative ones included. It was never reachable, as no
+  release could write.
 - A constant-flow setpoint past a flow limiter that is on is refused.
 - A setpoint is refused when the pump's limits aren't available, and a flow limit is checked
   against the pump's range.
@@ -383,7 +389,8 @@ Beta, so Home Assistant can record a pump this library doesn't support yet.
 - `grundfos_ble.testing`: a replay transport, a file format for recorded frames, and the
   recorded ALPHA2 GO frames as `FIXTURES`.
 
-[Unreleased]: https://github.com/83noit/grundfos-ble/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/83noit/grundfos-ble/compare/v0.8.0b1...HEAD
+[0.8.0b1]: https://github.com/83noit/grundfos-ble/compare/v0.7.0...v0.8.0b1
 [0.7.0]: https://github.com/83noit/grundfos-ble/compare/v0.7.0b2...v0.7.0
 [0.7.0b2]: https://github.com/83noit/grundfos-ble/compare/v0.7.0b1...v0.7.0b2
 [0.7.0b1]: https://github.com/83noit/grundfos-ble/compare/v0.6.0...v0.7.0b1
