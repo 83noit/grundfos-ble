@@ -13,6 +13,7 @@ from grundfos_ble.exceptions import (
     NotSupported,
     ObjectError,
     ProtocolError,
+    WriteRefused,
 )
 from grundfos_ble.genibus import classic, objects
 from grundfos_ble.genibus.apdu import Ack, Apdu, DataClass
@@ -23,14 +24,13 @@ from grundfos_ble.registry.alpha2go import (
     ALPHA2_GO,
     PA_PER_METRE,
     SECONDS_PER_HOUR,
-    Command,
     ControlMode,
     IdentityId,
     StringId,
 )
 from grundfos_ble.registry.base import ObjectSpec, Profile
 from grundfos_ble.transport import Transport
-from grundfos_ble.writes import PumpWriter, WriteResult
+from grundfos_ble.writes import PumpWriter, WritePermissions, WriteResult
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,13 +43,14 @@ item", one data byte naming the item); that is a :class:`NackError`, handled as
 
 WRITES_ENABLED: Final = False
 """Whether this release lets :class:`GrundfosPump` write to a pump. It does not: writes are
-implemented from captured traffic and unit-tested against it, but have never been sent to a
-real pump. While this is False every write method raises :class:`NotSupported`. What each pump
+implemented from captured traffic, tested against a simulated pump and tried on one ALPHA2 GO.
+While this is False every write method raises :class:`NotSupported`. What each pump
 may be sent once it is True is in its profile's
 :class:`~grundfos_ble.registry.base.Controls`.
 
 A release that turns this on still writes only through a pump created with
-``allow_writes=True``, so upgrading never starts writes on its own. The guard covers
+:class:`~grundfos_ble.writes.WritePermissions` that allow them, so upgrading never starts writes
+on its own. The guard covers
 :class:`GrundfosPump` only: :class:`~grundfos_ble.transport.BleTransport` sends whatever
 telegram it is given."""
 
@@ -208,23 +209,32 @@ class ProbeResult:
 
 
 class GrundfosPump:
-    """Typed access to one pump over a :class:`~grundfos_ble.transport.Transport`."""
+    """Typed access to one pump over a :class:`~grundfos_ble.transport.Transport`.
+
+    Without a ``profile`` it is read as an ALPHA2 GO until :meth:`read_identity` says what it is,
+    and not written to before that.
+    """
 
     def __init__(
-        self, transport: Transport, profile: Profile = ALPHA2_GO, *, allow_writes: bool = False
+        self,
+        transport: Transport,
+        profile: Profile | None = None,
+        *,
+        permissions: WritePermissions | None = None,
     ) -> None:
         self._transport = transport
-        self.profile = profile
-        self._allow_writes = allow_writes
-        self._writer = PumpWriter(self)
+        self.profile = profile or ALPHA2_GO
+        self._identified = profile is not None
+        self._permissions = permissions or WritePermissions()
+        self._writer = PumpWriter(self, self._permissions)
 
     @property
-    def allow_writes(self) -> bool:
-        """Whether this pump was created with ``allow_writes=True``.
+    def permissions(self) -> WritePermissions:
+        """What this pump was created to allow; fixed for its lifetime.
 
         Writes also need a release that supports them (:data:`WRITES_ENABLED`).
         """
-        return self._allow_writes
+        return self._permissions
 
     @property
     def transport(self) -> Transport:
@@ -271,16 +281,6 @@ class GrundfosPump:
                 raise NotSupported(f"{spec.key} ({spec.ref}): status {err.status}") from err
             raise
 
-    async def command(self, command_id: int) -> None:
-        """Send a class-3 command and check it was accepted (disabled in this release)."""
-        self._refuse_writes()
-        if command_id in (Command.START, Command.STOP):
-            raise NotSupported("use start() or stop(), which confirm the result")
-        if command_id not in self.profile.controls.commands:
-            raise NotSupported(f"{self.profile.name}: command {command_id} cannot be sent")
-        reply = await self._request(classic.command(command_id))
-        classic.parse_command_reply(reply.apdu, reply.raw)
-
     async def read_string(self, string_id: int) -> str | None:
         """Read a class-7 string; None if the pump rejects the ID."""
         reply = await self._request(classic.get_request(DataClass.ASCII_STRINGS, (string_id,)))
@@ -306,6 +306,7 @@ class GrundfosPump:
         )
         if identity.profile is not None:
             self.profile = identity.profile
+        self._identified = identity.profile is not None
         if not strings:
             return identity
         return Identity(
@@ -466,24 +467,21 @@ class GrundfosPump:
     def _refuse_writes(self) -> None:
         if not WRITES_ENABLED:
             raise NotSupported("writing to a pump is not supported in this release")
-        if not self._allow_writes:
-            raise NotSupported("writes are off for this pump; create it with allow_writes=True")
+        if not self._identified:
+            raise WriteRefused("which pump this is isn't known; call read_identity() first")
 
-    async def set_control_mode(
-        self, mode: ControlMode, *, minimum: float | None = None, force: bool = False
-    ) -> WriteResult:
+    async def set_control_mode(self, mode: ControlMode, *, force: bool = False) -> WriteResult:
         """Change the control mode and confirm it (disabled in this release).
 
-        The pump then runs ``mode`` at the setpoint it has stored for it. ``minimum``, in wire
-        units, refuses the change when that stored setpoint is lower; a mode without a setpoint
-        (AUTOADAPT) is refused too when it is given. Constant flow is refused when its stored
-        setpoint is past a flow limiter that is on. ``force`` sends the write even when the pump
-        already runs ``mode``.
+        The pump then runs ``mode`` at the setpoint it has stored for it, and the change is
+        refused when that is below the minimum in :attr:`permissions`. Constant flow is refused
+        when its stored setpoint is past a flow limiter that is on. ``force`` sends the
+        write even when the pump already runs ``mode``.
 
         Raises :class:`WriteRefused` when nothing was sent and :class:`WriteFailed` otherwise.
         """
         self._refuse_writes()
-        return await self._writer.set_control_mode(mode, minimum=minimum, force=force)
+        return await self._writer.set_control_mode(mode, force=force)
 
     async def set_setpoint(
         self, mode: ControlMode, value: float, *, force: bool = False
@@ -492,12 +490,15 @@ class GrundfosPump:
 
         This also selects ``mode`` if the pump runs another one; the pump then runs at the
         mode's old setpoint for the moment between the two writes. ``value`` must be inside the
-        range the pump reports, and a constant-flow setpoint inside the flow limiters that are
+        range the pump reports, at or above the mode's minimum in :attr:`permissions`, and a
+        constant-flow setpoint inside the flow limiters that are
         on. In the other modes a limiter can't be compared with the setpoint; the pump applies it
         by itself. ``force`` sends the write even when nothing would change.
 
         Raises :class:`WriteRefused` when nothing was sent and :class:`WriteFailed` otherwise,
-        whose ``outcome`` tells a changed mode with an unchanged setpoint (PARTIAL).
+        whose ``outcome`` tells a changed mode with an unchanged setpoint (PARTIAL). If the mode
+        would be left running below its minimum, the pump goes back to the mode it ran before,
+        and a cancellation waits for that: this can take some seconds.
         """
         self._refuse_writes()
         return await self._writer.set_setpoint(mode, value, force=force)
@@ -540,13 +541,6 @@ class GrundfosPump:
         """
         self._refuse_writes()
         return await self._writer.set_running(False)
-
-    async def reset_alarm(self) -> None:
-        """Class-3 RESET ALARM (disabled in this release).
-
-        Reported working on one SCALA1 (unreplicated); untested on the ALPHA2 GO.
-        """
-        await self.command(Command.RESET_ALARM)
 
 
 # --- Decoders (pure functions, unit-tested against recorded frames) ----------------

@@ -820,8 +820,12 @@ ALPHA3_WARNINGS = replace(WARNINGS, type=TYPE_ALPHA3_FAULT_ARRAY, source=_A3R)
 ALPHA3_CONTROLS = Controls(
     modes={
         ControlMode.CONSTANT_PRESSURE: _with_setpoint(ControlMode.CONSTANT_PRESSURE),
-        ControlMode.PROPORTIONAL_PRESSURE: ModeControl(),
-        ControlMode.CONSTANT_CURVE: ModeControl(),
+        ControlMode.PROPORTIONAL_PRESSURE: ModeControl(
+            setpoint=USER_SETPOINTS[ControlMode.PROPORTIONAL_PRESSURE]
+        ),
+        ControlMode.CONSTANT_CURVE: ModeControl(
+            setpoint=USER_SETPOINTS[ControlMode.CONSTANT_CURVE]
+        ),
         ControlMode.PP_AUTOADAPT: ModeControl(),
         ControlMode.CP_AUTOADAPT: ModeControl(),
         ControlMode.AUTOADAPT_COMBINED: ModeControl(),
@@ -829,7 +833,7 @@ ALPHA3_CONTROLS = Controls(
     autonight=True,
 )
 """What ha-grundfos-ble#9 wrote to one ALPHA3 25-60 180. Only the constant-pressure setpoint was
-written there, on its own, so the other modes offer none."""
+written there, on its own, so the others are only read."""
 
 ALPHA3 = Profile(
     name="ALPHA3",

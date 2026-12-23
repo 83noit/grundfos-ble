@@ -1,6 +1,5 @@
 """GrundfosPump against recorded frames via the replay transport."""
 
-from dataclasses import replace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -12,6 +11,7 @@ from grundfos_ble.exceptions import (
     ProtocolError,
     RequestTimeout,
     UnexpectedReply,
+    WriteRefused,
 )
 from grundfos_ble.genibus.objects import ObjectRef
 from grundfos_ble.genibus.telegram import Telegram
@@ -25,9 +25,10 @@ from grundfos_ble.pump import (
 )
 from grundfos_ble.registry import alpha2go
 from grundfos_ble.registry.alpha2go import ControlMode
-from grundfos_ble.registry.base import Controls, ObjectSpec
+from grundfos_ble.registry.base import ObjectSpec
 from grundfos_ble.testing import Exchange, ReplayTransport, load_fixture
 from grundfos_ble.writes import (
+    WritePermissions,
     encode_control_mode_request,
     encode_flow_limiter,
     encode_user_setpoint,
@@ -266,6 +267,13 @@ def test_encoders_match_go_app_frames() -> None:
     assert encode_flow_limiter(before, True, None)[2:6] == before[2:6]
 
 
+EVERYTHING = WritePermissions(
+    modes={ControlMode.CONSTANT_FLOW: 1e-9},
+    flow_limiters=True,
+    autonight=True,
+    start=True,
+    stop=True,
+)
 WRITES = [
     pytest.param(lambda p: p.set_control_mode(ControlMode.CONSTANT_FLOW), id="control-mode"),
     pytest.param(lambda p: p.set_setpoint(ControlMode.CONSTANT_FLOW, 1e-4), id="setpoint"),
@@ -275,8 +283,6 @@ WRITES = [
     pytest.param(lambda p: p.set_autonight(True), id="autonight"),
     pytest.param(lambda p: p.start(), id="start"),
     pytest.param(lambda p: p.stop(), id="stop"),
-    pytest.param(lambda p: p.reset_alarm(), id="reset-alarm"),
-    pytest.param(lambda p: p.command(alpha2go.Command.START), id="command"),
 ]
 
 
@@ -284,47 +290,21 @@ WRITES = [
 async def test_writes_are_refused_before_anything_is_sent(write) -> None:
     transport = ReplayTransport([])
     with pytest.raises(NotSupported, match="not supported in this release"):
-        await write(GrundfosPump(transport, allow_writes=True))
+        await write(GrundfosPump(transport, alpha2go.ALPHA2_GO, permissions=EVERYTHING))
     assert transport.sent == []
 
 
 @pytest.mark.parametrize("write", WRITES)
-async def test_a_release_with_writes_still_needs_allow_writes(
+async def test_a_release_with_writes_still_needs_permissions(
     write, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("grundfos_ble.pump.WRITES_ENABLED", True)
     transport = ReplayTransport([])
-    pump = GrundfosPump(transport)
-    assert not pump.allow_writes
-    with pytest.raises(NotSupported, match="allow_writes=True"):
+    pump = GrundfosPump(transport, alpha2go.ALPHA2_GO)
+    assert pump.permissions == WritePermissions()
+    with pytest.raises(WriteRefused, match="not allowed"):
         await write(pump)
     assert transport.sent == []
-
-
-async def test_raw_commands_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("grundfos_ble.pump.WRITES_ENABLED", True)
-    for profile in alpha2go.PROFILES:
-        transport = ReplayTransport([])
-        pump = GrundfosPump(transport, profile, allow_writes=True)
-        for command in (alpha2go.Command.START, alpha2go.Command.STOP):
-            with pytest.raises(NotSupported, match="which confirm"):
-                await pump.command(command)
-        with pytest.raises(NotSupported, match="cannot be sent"):
-            await pump.reset_alarm()
-        assert transport.sent == []
-
-
-async def test_a_command_the_profile_offers_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("grundfos_ble.pump.WRITES_ENABLED", True)
-    ack = Telegram.request(classic_apdu(3, 0, b""), da=0xF8, sa=0xE7, sd=0x24).encode()
-    request = Telegram.request(classic_apdu(3, 2, b"\x02")).encode()
-    transport = ReplayTransport([_reply(request, ack)])
-    controls = Controls(commands=frozenset({alpha2go.Command.RESET_ALARM}))
-    pump = GrundfosPump(
-        transport, replace(alpha2go.ALPHA2_GO, controls=controls), allow_writes=True
-    )
-    await pump.reset_alarm()
-    assert transport.sent == [request]
 
 
 async def test_no_limits_are_known_for_a_mode_without_a_setpoint() -> None:

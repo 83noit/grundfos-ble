@@ -168,9 +168,24 @@ where each item comes from, is in
 
 **It can't write to a pump yet.** The write methods raise `NotSupported`. With that switch lifted
 for a test, one ALPHA2 GO XX-75 accepted its control modes, setpoints, flow limiters, AutoNight,
-stop and start on 2026-12-23. Everything on the ALPHA3 is only tested against a simulated pump. Once a release does support writes, a pump will only write
-if you created it with `GrundfosPump(transport, allow_writes=True)`, so upgrading never starts
-writes by itself. That check lives in `GrundfosPump` only: `BleTransport.request()` and the
+stop and start on 2026-12-23. Everything on the ALPHA3 is only tested against a simulated pump. Once a release does support writes, a pump
+will only take the ones you allow, so upgrading never starts writes by itself:
+
+    pump = GrundfosPump(
+        transport,
+        permissions=WritePermissions(
+            modes={
+                ControlMode.CONSTANT_CURVE: 2500,  # never below 2500 rpm
+                ControlMode.CP_AUTOADAPT: None,    # has no setpoint, so no minimum
+            },
+            start=True,
+        ),
+    )
+    await pump.read_identity()  # nothing is written before the library knows which pump it is
+
+Flow limiters, AutoNight, start and stop each have their own permission. A mode with a setpoint
+needs a minimum, in the pump's own units (Pa, rpm or m³/s): lower setpoints are refused, and so is
+switching to a mode whose stored setpoint is lower. These checks live in `GrundfosPump` only: `BleTransport.request()` and the
 GENIbus encoders send whatever you give them.
 
 How the disabled write methods behave:
@@ -190,7 +205,8 @@ How the disabled write methods behave:
 - A write is sent once and never repeated. If the acknowledgement is lost, the library reconnects
   and reads what the pump holds.
 - The result comes from reading the pump back: applied, or adjusted when the pump holds or runs
-  another value. Otherwise you get `WriteFailed`, whose `outcome` says whether the pump refused
+  another value. If a setpoint fails after the control mode changed and the mode's old setpoint is
+  below your minimum, the library goes back to the previous mode. Otherwise you get `WriteFailed`, whose `outcome` says whether the pump refused
   it, changed only the control mode, or couldn't be confirmed. If you cancel a write, read the
   pump before trying again.
 

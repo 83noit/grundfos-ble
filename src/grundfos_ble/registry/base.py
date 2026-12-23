@@ -109,11 +109,12 @@ class ObjectSpec:
 
 @dataclass(frozen=True, slots=True)
 class ModeControl:
-    """A control mode that can be selected, with its setpoint if it has one to write."""
+    """A control mode that can be selected, with its setpoint if it has one."""
 
     setpoint: ObjectSpec | None = None
+    """The object holding the setpoint this mode runs at."""
     limits: ObjectSpec | None = None
-    """The object holding the setpoint's allowed range."""
+    """The object holding the setpoint's allowed range. None: the setpoint is only read."""
     flow_setpoint: bool = False
     """The setpoint is a flow (m³/s), so an active flow limiter bounds it directly."""
 

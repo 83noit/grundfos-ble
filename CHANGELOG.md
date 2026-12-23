@@ -18,12 +18,14 @@ how they will work, tested against a simulated pump and on one ALPHA2 GO.
   `WriteRefused` (nothing was sent) and `WriteFailed` (sent, but refused, half applied or
   unconfirmed).
 - `start()` and `stop()` return a `WriteResult` once the pump reports the new state, on the ALPHA2 GO
-  only. `command()` no longer sends them.
-- `set_control_mode(..., minimum=...)` refuses a mode whose stored setpoint is lower.
+  only.
+- `WritePermissions`: what a pump's owner allows, per control mode (each with a minimum setpoint)
+  and for flow limiters, AutoNight, start and stop. Nothing is allowed by default.
 - A recording of an ALPHA2 GO XX-75's setpoints, their limits and the flow limiter ranges.
 
 ### Changed
 
+- Nothing is written before `read_identity()` has said which pump it is, unless you gave a profile.
 - Writes are confirmed by reading the pump back, sent once and never repeated, and refused while
   the pump is stopped or under another control source.
 - Setpoints and flow limits are patched into the bytes the pump sent, so its controller gains come
@@ -31,6 +33,8 @@ how they will work, tested against a simulated pump and on one ALPHA2 GO.
 
 ### Removed
 
+- `GrundfosPump(allow_writes=...)`, replaced by `permissions=WritePermissions(...)`.
+- `GrundfosPump.command()` and `reset_alarm()`: no pump is known to take an alarm reset.
 - `GrundfosPump.set_object()`, which could have written any bytes to any object, and
   `MODES_SEEN_ON_ALPHA2_GO`, replaced by the profile's controls.
 

@@ -64,7 +64,7 @@ from grundfos_ble.registry.alpha2go import (
     setpoint_wire,
 )
 from grundfos_ble.transport import BleTransport, Transport
-from grundfos_ble.writes import WriteOutcome, WriteResult
+from grundfos_ble.writes import WriteOutcome, WritePermissions, WriteResult
 
 __version__ = "0.7.0"
 
@@ -113,6 +113,7 @@ __all__ = [
     "UserSetpoint",
     "WriteFailed",
     "WriteOutcome",
+    "WritePermissions",
     "WriteRefused",
     "WriteResult",
     "__version__",

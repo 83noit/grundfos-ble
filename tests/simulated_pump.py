@@ -23,6 +23,7 @@ from grundfos_ble.genibus.telegram import (
 from grundfos_ble.testing import Exchange
 
 RUNNING, MODE_REQUEST = "86/8", "86/10"
+NIGHT = 104
 SETPOINT_OF = {0: "86/16", 1: "86/18", 2: "86/14", 8: "86/40"}
 
 
@@ -35,6 +36,10 @@ class SimulatedPump:
     objects: dict[str, tuple[int, int, bytes]]
     """Type, version and data by reference."""
     connected: bool = True
+    night_lingers: int = 0
+    """How many readings after AutoNight is switched off still show it in charge."""
+    type: int = 6
+    """The pump type it reports: 6 is an ALPHA2 GO."""
     connects: int = 0
     sets: list[tuple[str, bytes]] = field(default_factory=list)
     """Every SET that reached the pump, in order."""
@@ -69,6 +74,7 @@ class SimulatedPump:
     """One extra frame of another object ahead of the next SET's acknowledgement."""
     _stale: dict[str, tuple[int, int, bytes]] | None = None
     _stale_reads: int = 0
+    _night_left: int | None = None
 
     @classmethod
     def from_exchanges(cls, *recordings: list[Exchange]) -> SimulatedPump:
@@ -117,6 +123,8 @@ class SimulatedPump:
         apdu = telegram.apdu
         if apdu.data_class == DataClass.COMMANDS:
             return self._command(apdu.data[0])
+        if apdu.data_class in (DataClass.MEASURED_DATA, DataClass.ASCII_STRINGS):
+            return self._identify(apdu.data_class)
         assert apdu.data_class == DataClass.DATA_OBJECTS
         ref = _ref(apdu.data)
         if apdu.op == Operation.GET:
@@ -146,9 +154,17 @@ class SimulatedPump:
                 (Apdu(DataClass.DATA_OBJECTS, 0, data),),
             )
             if expect is None or expect(reply):
-                return reply
+                return Telegram.decode(reply.encode())
         self.connected = False  # as BleTransport does when no reply comes
         raise RequestTimeout("no reply")
+
+    def _identify(self, data_class: int) -> Telegram:
+        """Family and type; every string reads the same."""
+        data = bytes((52, self.type, 0)) if data_class == DataClass.MEASURED_DATA else b"SIM\x00"
+        reply = Telegram(
+            SD_REPLY, BLE_MASTER_ADDRESS, BLE_PUMP_ADDRESS, (Apdu(data_class, 0, data),)
+        )
+        return Telegram.decode(reply.encode())
 
     def _command(self, command: int) -> Telegram:
         """START or STOP; the faults apply to them by name."""
@@ -183,6 +199,11 @@ class SimulatedPump:
             self._stale_reads -= 1
             if self._stale_reads <= 0:
                 self._stale = None
+        if ref == RUNNING and self._night_left is not None:
+            self._night_left -= 1
+            if self._night_left < 0:
+                self._night_left = None
+                self.put(RUNNING, b"\x01" + self.data(RUNNING)[1:])
         if ref not in objects:
             return b"\x04"
         kind, version, data = objects[ref]
@@ -202,6 +223,8 @@ class SimulatedPump:
             if self.lag:
                 self._stale, self._stale_reads = dict(self.objects), self.lag
             self.put(ref, self.alter.get(ref, bytes)(data))
+            if ref == "90/8" and not self.data(ref)[0] and self.data(RUNNING)[0] == NIGHT:
+                self._night_left = self.night_lingers
             self._run()
         if ref in self.lose_reply:
             self.lose_reply.discard(ref)

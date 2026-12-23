@@ -110,7 +110,8 @@ class WriteFailed(GrundfosError):
     """A write was sent and did not end as asked, or could not be confirmed.
 
     ``outcome`` says which: REJECTED (nothing changed), PARTIAL (the control mode changed, the
-    setpoint did not) or UNKNOWN (read the pump before trying again). ``operation`` is the last
+    setpoint did not), ADJUSTED (the pump took a setpoint below the owner's minimum) or UNKNOWN
+    (read the pump before trying again). ``operation`` is the last
     state read from the pump, when there is one.
     """
 

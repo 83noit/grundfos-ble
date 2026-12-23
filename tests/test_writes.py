@@ -9,6 +9,7 @@ from dataclasses import replace
 import pytest
 
 from grundfos_ble.exceptions import (
+    ConnectionLost,
     GrundfosError,
     NotSupported,
     WriteFailed,
@@ -22,7 +23,12 @@ from grundfos_ble.registry import alpha2go
 from grundfos_ble.registry.alpha2go import ALPHA2_GO, ALPHA3, ALPHA_HWR, ControlMode
 from grundfos_ble.registry.base import Verified
 from grundfos_ble.testing import FIXTURES, load_fixture
-from grundfos_ble.writes import WriteOutcome, encode_flow_limiter, encode_user_setpoint
+from grundfos_ble.writes import (
+    WriteOutcome,
+    WritePermissions,
+    encode_flow_limiter,
+    encode_user_setpoint,
+)
 
 from .conftest import GO_SET_AUTONIGHT_ON, GO_SET_CP_SETPOINT_2_5M
 from .simulated_pump import SimulatedPump
@@ -30,6 +36,15 @@ from .simulated_pump import SimulatedPump
 CP, PP = ControlMode.CONSTANT_PRESSURE, ControlMode.PROPORTIONAL_PRESSURE
 CC, CF = ControlMode.CONSTANT_CURVE, ControlMode.CONSTANT_FLOW
 M3H = 1 / 3600
+ADAPT = (ControlMode.CP_AUTOADAPT, ControlMode.PP_AUTOADAPT, ControlMode.AUTOADAPT_COMBINED)
+ALL = WritePermissions(
+    modes={CP: 1.0, PP: 1.0, CC: 1.0, CF: 1e-9, **dict.fromkeys(ADAPT)},
+    flow_limiters=True,
+    autonight=True,
+    start=True,
+    stop=True,
+)
+"""Everything, with minimums too low to matter."""
 
 
 @pytest.fixture(autouse=True)
@@ -51,7 +66,7 @@ def sim() -> SimulatedPump:
 
 @pytest.fixture
 def pump(sim: SimulatedPump) -> GrundfosPump:
-    return GrundfosPump(sim, allow_writes=True)
+    return GrundfosPump(sim, ALPHA2_GO, permissions=ALL)
 
 
 def _set_running(sim: SimulatedPump, *, source: int = 1, operation: int = 0) -> None:
@@ -338,14 +353,98 @@ async def test_the_running_mode_is_not_written_again(sim, pump) -> None:
 
 async def test_a_mode_that_would_run_below_the_minimum_is_refused(sim, pump) -> None:
     # The pump holds 2.6 m³/h for constant flow.
-    with pytest.raises(WriteRefused, match="stored setpoint"):
-        await pump.set_control_mode(CF, minimum=2.7 * M3H)
-    with pytest.raises(WriteRefused, match="no setpoint"):
-        await pump.set_control_mode(ControlMode.CP_AUTOADAPT, minimum=1.0)
-    with pytest.raises(WriteRefused, match="usable minimum"):
-        await pump.set_control_mode(CF, minimum=math.nan)
+    with pytest.raises(WriteRefused, match="setpoint stored"):
+        await _allowing(sim, modes={CF: 2.7 * M3H}).set_control_mode(CF)
     assert sim.sets == []
-    assert (await pump.set_control_mode(CF, minimum=2.6 * M3H)).outcome is WriteOutcome.APPLIED
+    result = await _allowing(sim, modes={CF: 2.6 * M3H}).set_control_mode(CF)
+    assert result.outcome is WriteOutcome.APPLIED
+
+
+async def test_a_setpoint_below_the_minimum_is_refused(sim) -> None:
+    pump = _allowing(sim, modes={CC: 2500.0})
+    with pytest.raises(WriteRefused, match="below the minimum allowed"):
+        await pump.set_setpoint(CC, 2499.0)
+    assert sim.sets == []
+    assert (await pump.set_setpoint(CC, 2500.0)).outcome is WriteOutcome.APPLIED
+
+
+# --- Permissions ----------------------------------------------------------------------------------
+
+
+def _allowing(sim: SimulatedPump, profile=ALPHA2_GO, **allowed) -> GrundfosPump:
+    return GrundfosPump(sim, profile, permissions=WritePermissions(**allowed))
+
+
+NEEDS = {
+    "modes": lambda p: p.set_control_mode(CP),
+    "setpoint": lambda p: p.set_setpoint(CP, 24510.0),
+    "flow_limiters": lambda p: p.set_flow_limiter(maximum=True, enabled=True),
+    "autonight": lambda p: p.set_autonight(True),
+    "start": lambda p: p.start(),
+    "stop": lambda p: p.stop(),
+}
+
+
+@pytest.mark.parametrize("name", NEEDS)
+async def test_each_write_needs_its_own_permission(sim, name) -> None:
+    everything = {"modes": {CP: 1.0}, "flow_limiters": True, "autonight": True, "start": True}
+    if name != "start":
+        everything["stop"] = True
+    others = {
+        k: v for k, v in everything.items() if k not in (name, name.replace("setpoint", "modes"))
+    }
+    for allowed in ({}, others):
+        with pytest.raises(WriteRefused, match="not allowed"):
+            await NEEDS[name](_allowing(sim, **allowed))
+    assert sim.log == []
+
+
+async def test_a_mode_with_a_setpoint_needs_a_minimum_and_only_such_a_mode(sim) -> None:
+    pump = _allowing(sim, modes={CP: None, ControlMode.CP_AUTOADAPT: 1.0})
+    with pytest.raises(WriteRefused, match="no minimum given"):
+        await pump.set_control_mode(CP)
+    with pytest.raises(WriteRefused, match="no minimum given"):
+        await pump.set_setpoint(CP, 24510.0)
+    with pytest.raises(WriteRefused, match="no setpoint to hold"):
+        await pump.set_control_mode(ControlMode.CP_AUTOADAPT)
+    assert sim.log == []
+
+
+async def test_a_permission_does_not_widen_what_the_pump_offers(sim) -> None:
+    pump = _allowing(sim, modes={ControlMode.AIR_VENTING: None})
+    with pytest.raises(NotSupported):
+        await pump.set_control_mode(ControlMode.AIR_VENTING)
+
+
+@pytest.mark.parametrize("minimum", [math.nan, math.inf, 0.0, -1.0])
+def test_a_minimum_must_be_a_usable_number(minimum) -> None:
+    with pytest.raises(ValueError, match="usable minimum"):
+        WritePermissions(modes={CP: minimum})
+
+
+def test_permissions_cannot_be_widened_afterwards() -> None:
+    modes = {CP: 1.0}
+    permissions = WritePermissions(modes=modes)
+    modes[CC] = 1.0
+    assert dict(permissions.modes) == {CP: 1.0}
+    with pytest.raises(TypeError):
+        permissions.modes[CC] = 1.0  # type: ignore[index]
+
+
+def test_stop_is_not_allowed_without_start() -> None:
+    with pytest.raises(ValueError, match="started again"):
+        WritePermissions(stop=True)
+
+
+async def test_an_alpha3_mode_is_held_to_its_minimum_though_its_setpoint_is_only_read() -> None:
+    recording = load_fixture(FIXTURES.parent / "alpha3" / "captured-2026-12-19.hex")
+    sim = SimulatedPump.from_exchanges(recording)
+    stored = read_f32(sim.data("86/14"), 2)
+    with pytest.raises(WriteRefused, match="setpoint stored"):
+        await _allowing(sim, ALPHA3, modes={CC: stored * 1.1}).set_control_mode(CC)
+    with pytest.raises(NotSupported):
+        await _allowing(sim, ALPHA3, modes={CC: 1.0}).set_setpoint(CC, stored)
+    assert sim.sets == []
 
 
 async def test_a_mode_change_that_does_not_show_is_unknown(sim, pump) -> None:
@@ -438,17 +537,15 @@ async def test_constant_flow_is_refused_when_its_stored_setpoint_is_past_a_limit
     assert sim.sets == []
 
 
-async def test_an_unusable_or_unreadable_limiter_refuses_a_flow_setpoint(sim, pump) -> None:
+async def test_an_unusable_limiter_or_stored_setpoint_refuses_constant_flow(sim, pump) -> None:
     data = sim.data("86/600")
     sim.put("86/600", data[:1] + b"\x01" + bytes.fromhex("7fffffff") + data[6:])
     with pytest.raises(WriteRefused, match="without a usable limit"):
         await pump.set_setpoint(CF, 1.5 * M3H)
-    del sim.objects["86/600"]
-    with pytest.raises(NotSupported):
-        await pump.set_setpoint(CF, 1.5 * M3H)
+    sim.put("86/600", data)
     data = sim.data("86/40")
     sim.put("86/40", data[:2] + bytes.fromhex("7fffffff") + data[6:])
-    with pytest.raises(WriteRefused, match="no stored flow setpoint"):
+    with pytest.raises(WriteRefused, match="setpoint stored"):
         await pump.set_control_mode(CF)
     assert sim.sets == []
 
@@ -579,7 +676,7 @@ async def test_a_start_into_another_mode_or_source_is_reported(sim, pump) -> Non
 
 @pytest.mark.parametrize("profile", [ALPHA3, ALPHA_HWR], ids=lambda p: p.name)
 async def test_other_pumps_are_neither_started_nor_stopped(sim, profile) -> None:
-    pump = GrundfosPump(sim, profile, allow_writes=True)
+    pump = GrundfosPump(sim, profile, permissions=ALL)
     for write in (pump.start, pump.stop):
         with pytest.raises(NotSupported):
             await write()
@@ -590,7 +687,7 @@ async def test_other_pumps_are_neither_started_nor_stopped(sim, profile) -> None
 
 
 async def test_a_pump_without_controls_is_never_written_to(sim) -> None:
-    pump = GrundfosPump(sim, ALPHA_HWR, allow_writes=True)
+    pump = GrundfosPump(sim, ALPHA_HWR, permissions=ALL)
     for write in (
         pump.set_setpoint(CC, 3500.0),
         pump.set_control_mode(CP),
@@ -614,7 +711,7 @@ async def test_modes_and_setpoints_a_profile_does_not_offer_are_refused(sim, pum
 async def test_an_alpha3_setpoint_is_one_write_in_its_own_mode() -> None:
     recording = load_fixture(FIXTURES.parent / "alpha3" / "captured-2026-12-19.hex")
     sim = SimulatedPump.from_exchanges(recording)
-    pump = GrundfosPump(sim, ALPHA3, allow_writes=True)
+    pump = GrundfosPump(sim, ALPHA3, permissions=ALL)
     await pump.set_control_mode(CP)
     sim.sets.clear()
     limits = await pump.read_factory_limits(CP)
@@ -627,7 +724,7 @@ async def test_an_alpha3_setpoint_is_one_write_in_its_own_mode() -> None:
 @pytest.mark.parametrize("profile", [ALPHA2_GO, ALPHA3], ids=lambda p: p.name)
 def test_everything_a_profile_offers_exists_in_it(profile) -> None:
     for control in profile.controls.modes.values():
-        assert (control.setpoint is None) == (control.limits is None)
+        assert control.limits is None or control.setpoint is not None
         for spec in (control.setpoint, control.limits):
             assert spec is None or profile.objects[spec.key] is spec
     keys = {"control_mode_request"}
@@ -642,7 +739,7 @@ async def test_an_object_of_unknown_meaning_is_never_written(sim) -> None:
     spec = replace(alpha2go.AUTONIGHT, verified=Verified.UNKNOWN)
     profile = replace(ALPHA2_GO, objects={**ALPHA2_GO.objects, "autonight": spec})
     with pytest.raises(NotSupported, match="not known to be writable"):
-        await GrundfosPump(sim, profile, allow_writes=True).set_autonight(True)
+        await GrundfosPump(sim, profile, permissions=ALL).set_autonight(True)
     assert sim.sets == []
 
 
@@ -688,3 +785,173 @@ def test_encoders_refuse_what_they_cannot_patch(encode) -> None:
         encode(bytes(17), 1.0)
     with pytest.raises(ValueError, match="cannot write"):
         encode(bytes(18), math.nan)
+
+
+# --- Never left below the minimum, never sent to the wrong pump -----------------------------------
+
+
+@pytest.fixture
+def low(sim) -> SimulatedPump:
+    """Constant pressure running, with 1700 rpm stored for constant curve."""
+    _store(sim, "86/14", 1700.0)
+    sim.put("86/10", sim.data("86/10")[:2] + bytes((CP,)) + sim.data("86/10")[3:])
+    sim._run()
+    return sim
+
+
+def _store(sim: SimulatedPump, ref: str, value: float) -> None:
+    raw = sim.data(ref)
+    sim.put(ref, raw[:2] + encode_f32(value) + raw[6:])
+
+
+async def test_a_low_stored_setpoint_can_be_raised_from_another_mode(low) -> None:
+    result = await _allowing(low, modes={CC: 2500.0}).set_setpoint(CC, 3000.0)
+    assert result.outcome is WriteOutcome.APPLIED
+
+
+@pytest.mark.parametrize("fault", ["refuse", "ignore"])
+async def test_a_mode_left_below_its_minimum_is_undone(low, fault) -> None:
+    low.refuse.update({"86/14": 1}) if fault == "refuse" else low.ignore.add("86/14")
+    with pytest.raises(WriteFailed, match="back to control mode") as err:
+        await _allowing(low, modes={CC: 2500.0}).set_setpoint(CC, 3000.0)
+    assert err.value.outcome is WriteOutcome.REJECTED
+    assert low.data("86/8")[2] == CP
+
+
+async def test_failing_to_undo_it_is_said_loudly(low) -> None:
+    def gone(data: bytes) -> bytes:
+        low.connected, low.unreachable = False, True
+        return low.data("86/14")
+
+    low.alter["86/14"] = gone
+    with pytest.raises(WriteFailed, match="MAY RUN BELOW THE MINIMUM"):
+        await _allowing(low, modes={CC: 2500.0}).set_setpoint(CC, 3000.0)
+
+
+@pytest.mark.parametrize("fault", ["clamped", "not run"])
+async def test_a_setpoint_taken_below_the_minimum_is_undone(low, fault) -> None:
+    if fault == "clamped":
+        low.alter["86/14"] = lambda data: data[:2] + encode_f32(2000.0) + data[6:]
+    else:
+        low.run_at = 1700.0
+    with pytest.raises(WriteFailed, match=r"below the minimum.*back to control mode") as err:
+        await _allowing(low, modes={CC: 2500.0}).set_setpoint(CC, 3000.0)
+    assert err.value.outcome is WriteOutcome.ADJUSTED
+    assert low.data("86/8")[2] == CP
+
+
+async def test_a_running_mode_clamped_below_its_minimum_is_a_failure(sim) -> None:
+    sim.alter["86/14"] = lambda data: data[:2] + encode_f32(2000.0) + data[6:]
+    with pytest.raises(WriteFailed, match="below the minimum") as err:
+        await _allowing(sim, modes={CC: 2500.0}).set_setpoint(CC, 3100.0)
+    assert err.value.outcome is WriteOutcome.ADJUSTED
+
+
+@pytest.mark.parametrize("running", [b"\x01\x01\x02", b"\x01\x00\x0d", b"\x02\x00\x02"])
+async def test_what_someone_else_chose_meanwhile_is_left_alone(low, running) -> None:
+    """Stopped, set to another mode on the panel, or taken over by a bus."""
+
+    def meanwhile(data: bytes) -> bytes:
+        low.put("86/10", low.data("86/10")[:2] + running[2:] + low.data("86/10")[3:])
+        low.put("86/8", running + low.data("86/8")[3:])
+        return low.data("86/14")
+
+    low.alter["86/14"] = meanwhile
+    with pytest.raises(WriteFailed, match="left in its present state"):
+        await _allowing(low, modes={CC: 2500.0}).set_setpoint(CC, 3000.0)
+    assert [ref for ref, _ in low.sets] == ["86/10", "86/14"]
+
+
+@pytest.mark.parametrize("works", [True, False])
+async def test_a_cancelled_write_does_not_leave_it_below_the_minimum(low, works) -> None:
+    pump = _allowing(low, modes={CC: 2500.0})
+    if not works:
+        low.refuse["86/14"] = 1
+    tasks = []
+
+    def cancel(data: bytes) -> bytes:
+        tasks[0].cancel()
+        return data
+
+    low.alter["86/10"] = cancel
+    tasks.append(asyncio.create_task(pump.set_setpoint(CC, 3000.0)))
+    with pytest.raises(asyncio.CancelledError):
+        await tasks[0]
+    ran = low.data("86/8")
+    assert (ran[2], read_f32(ran, 3)) == (CC, 3000.0) if works else ran[2] == CP
+
+
+async def test_a_failed_return_does_not_repeat_the_bluetooth_error(low, monkeypatch) -> None:
+    async def connect() -> None:
+        raise ConnectionLost("Smith boiler room (AA:BB:CC:DD:EE:FF): gone")
+
+    monkeypatch.setattr(low, "connect", connect)
+    low.refuse["86/14"] = 1
+    real = low.request
+
+    async def request(telegram, **kwargs):
+        if "86/14" in [ref for ref, _ in low.sets]:
+            low.connected = False
+            raise ConnectionLost("Smith boiler room (AA:BB:CC:DD:EE:FF): gone")
+        return await real(telegram, **kwargs)
+
+    monkeypatch.setattr(low, "request", request)
+    with pytest.raises(WriteFailed, match="failed too") as err:
+        await _allowing(low, modes={CC: 2500.0}).set_setpoint(CC, 3000.0)
+    assert "Smith" not in str(err.value)
+
+
+async def test_a_limiter_the_pump_lacks_is_not_on(sim, pump) -> None:
+    del sim.objects["86/601"]
+    assert (await pump.set_setpoint(CF, 2.0 * M3H)).outcome is WriteOutcome.APPLIED
+    result = await pump.set_flow_limiter(maximum=True, enabled=True, limit_m3h=2.2)
+    assert result.outcome is WriteOutcome.APPLIED
+
+
+async def test_autonight_off_waits_until_the_pump_takes_over(sim, pump) -> None:
+    sim.put("90/8", b"\x01")
+    _set_running(sim, source=104)
+    sim.night_lingers = 5
+    assert (await pump.set_autonight(False)).outcome is WriteOutcome.APPLIED
+    assert (await pump.set_setpoint(CC, 3100.0)).outcome is WriteOutcome.APPLIED
+
+
+async def test_no_low_mode_is_entered_from_one_it_could_not_return_to(low) -> None:
+    low.put("86/8", b"\x01\x00\x1b" + low.data("86/8")[3:])
+    with pytest.raises(WriteRefused, match="could not go back"):
+        await _allowing(low, modes={CC: 2500.0}).set_setpoint(CC, 3000.0)
+    assert low.sets == []
+
+
+async def test_a_pump_is_not_written_to_before_it_is_identified(sim) -> None:
+    pump = GrundfosPump(sim, permissions=ALL)
+    with pytest.raises(WriteRefused, match="read_identity"):
+        await pump.stop()
+    sim.type = 7  # an ALPHA HWR, which offers no writes
+    await pump.read_identity(strings=False)
+    with pytest.raises(NotSupported):
+        await pump.stop()
+    sim.type = 200
+    await pump.read_identity(strings=False)
+    with pytest.raises(WriteRefused, match="read_identity"):
+        await pump.stop()
+    assert sim.sets == []
+    sim.type = 6
+    await pump.read_identity(strings=False)
+    assert (await pump.stop()).outcome is WriteOutcome.APPLIED
+
+
+@pytest.mark.parametrize("state", [{"operation": 1}, {"source": 2}])
+async def test_limiters_and_autonight_need_a_ready_pump_too(sim, pump, state) -> None:
+    _set_running(sim, **state)
+    with pytest.raises(WriteRefused):
+        await pump.set_autonight(True)
+    with pytest.raises(WriteRefused):
+        await pump.set_flow_limiter(maximum=True, enabled=True)
+    assert sim.sets == []
+
+
+async def test_autonight_can_be_switched_off_while_it_is_in_charge(sim, pump) -> None:
+    sim.put("90/8", b"\x01")
+    _set_running(sim, source=104)
+    assert (await pump.set_autonight(False)).outcome is WriteOutcome.APPLIED
