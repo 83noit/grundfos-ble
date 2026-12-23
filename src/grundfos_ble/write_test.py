@@ -6,8 +6,9 @@ that, an interruption included, putting it back is still tried. If even that fai
 power, the computer moved away), :func:`restore` does it later from the file.
 
 It writes through :class:`~grundfos_ble.writes.PumpWriter`, so every check of a normal write
-applies, but not the release's guard (:data:`~grundfos_ble.pump.WRITES_ENABLED`): running the
-test is the owner's decision to write.
+applies, but not the release's guard
+(:attr:`~grundfos_ble.registry.base.Profile.writes_enabled`): running the test is the owner's
+decision to write.
 """
 
 from __future__ import annotations

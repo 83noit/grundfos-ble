@@ -728,13 +728,40 @@ ALPHA2_GO = Profile(
         )
     },
     controls=ALPHA2_GO_CONTROLS,
+    writes_enabled=True,
 )
+"""The ALPHA2 GO (family 52, type 6). Its write test passed on an XX-75 on 2026-12-23."""
+
+ALPHA_HWR_CONTROLS = Controls(
+    modes={
+        ControlMode.CONSTANT_PRESSURE: _with_setpoint(ControlMode.CONSTANT_PRESSURE),
+        ControlMode.PROPORTIONAL_PRESSURE: _with_setpoint(ControlMode.PROPORTIONAL_PRESSURE),
+        ControlMode.CONSTANT_CURVE: _with_setpoint(ControlMode.CONSTANT_CURVE),
+        ControlMode.CONSTANT_FLOW: _with_setpoint(ControlMode.CONSTANT_FLOW),
+        ControlMode.PP_AUTOADAPT: ModeControl(),
+        ControlMode.CP_AUTOADAPT: ModeControl(),
+        ControlMode.AUTOADAPT_COMBINED: ModeControl(),
+        ControlMode.TEMPERATURE_RANGE: ModeControl(),
+    },
+    flow_limiters=True,
+    commands=frozenset({Command.START, Command.STOP}),
+)
+"""Not tried by this project yet; from esphome-alpha-hwr's captures and bench measurements.
+
+Setpoints go to each mode's own object, as the GO app does on this pump: its captured writes of
+86/40 showed at once in what the pump was asked to run (esphome-alpha-hwr#272). Other projects
+use 86/6, which carries the run state too and has started stopped pumps (#45), followed by a write
+of 84/1, which holds the owner's schedule. Neither is needed this way. Nobody has seen
+proportional pressure's object (86/18) written on this pump. Mode requests (86/10), start, stop and
+the maximum flow limiter were measured there; it has no AutoNight."""
 
 ALPHA_HWR = Profile(
     name="ALPHA HWR",
     family=FAMILY,
     type=TYPE_ALPHA_HWR,
     objects=ALPHA2_GO.objects,
+    controls=ALPHA_HWR_CONTROLS,
+    may_rest=True,  # between two temperatures, or outside its weekly schedule
 )
 """The ALPHA HWR (family 52, type 7); an ALPHA 15-58F sold in Canada advertises this identity.
 
@@ -742,12 +769,10 @@ It reuses the ALPHA2 GO objects, whose type and version alpha-hwr's bench notes 
 this pump (565 v2, 256 v3, 534 v2, 570 v1, 303 v1, 301 v1). A recording from an ALPHA 15-58F
 (``testdata/alpha_hwr``) matches the Grundfos GO app's readings, with the GO's head factor;
 it has no AutoNight and leaves the electronics temperature (87/69 @32) at zero bytes. Its own
-temperature-range mode (27) keeps its setpoint in an object this library does not read. Older
+temperature-range mode (27) keeps its setpoint in an object this library does not read, so that
+mode can only be selected. Older
 pump software (V03.00) answers the motor state as version 2 with the v3 layout
 (``testdata/alpha_hwr/motor-v2-*``), which :data:`MOTOR_STATE` accepts.
-
-It has no controls: it takes a setpoint through the local request 86/6, which carries the run
-state too, followed by a write of 84/1, and this library does not implement that sequence.
 """
 
 # --- ALPHA3 (family 52, type 1) ----------------------------------------------------------------

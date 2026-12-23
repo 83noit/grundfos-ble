@@ -146,6 +146,9 @@ class Profile:
     type: int
     objects: dict[str, ObjectSpec]
     controls: Controls = field(default_factory=Controls)
+    writes_enabled: bool = False
+    """Whether this release writes to this pump. Turned on once an owner's write test has passed
+    on a real one; until then only that test uses ``controls``."""
     may_rest: bool = False
     """Whether its motor can stand still by itself while the pump runs normally."""
 

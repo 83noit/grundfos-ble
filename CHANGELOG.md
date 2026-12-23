@@ -7,13 +7,14 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
-Writes are still off in this release: every write method raises `NotSupported`. The new
-`write-test` command is the only thing that writes. What changed is how writes will work, tested against a simulated pump and on one ALPHA2 GO.
+This release can change an ALPHA2 GO's settings, if you allow it; by default nothing is allowed. One
+ALPHA2 GO passed the whole write test. The ALPHA3 and ALPHA HWR stay read-only until an owner's
+`write-test` passes.
 
 ### Added
 
 - `Profile.controls`: what may be written to each pump, and how. Anything a profile doesn't offer
-  is refused. The ALPHA HWR offers nothing yet, and no pump offers alarm reset.
+  is refused. No pump offers alarm reset.
 - `WriteResult` and `WriteOutcome`, returned by the write methods, and the exceptions
   `WriteRefused` (nothing was sent) and `WriteFailed` (sent, but refused, half applied or
   unconfirmed).
@@ -21,7 +22,7 @@ Writes are still off in this release: every write method raises `NotSupported`. 
   only.
 - `WritePermissions`: what a pump's owner allows, per control mode (each with a minimum setpoint)
   and for flow limiters, AutoNight, start and stop. Nothing is allowed by default.
-- `grundfos-ble write-test`: tries each setting an ALPHA2 GO or ALPHA3 offers, a little at a time,
+- `grundfos-ble write-test`: tries each setting an ALPHA2 GO, ALPHA3 or ALPHA HWR offers, a little at a time,
   puts everything back and writes a report you can share. It warns and asks first.
 - A recording of an ALPHA2 GO XX-75's setpoints, their limits and the flow limiter ranges.
 
@@ -35,6 +36,7 @@ Writes are still off in this release: every write method raises `NotSupported`. 
 
 ### Removed
 
+- `WRITES_ENABLED`, replaced by `Profile.writes_enabled`, so that writing is switched on pump by pump.
 - `GrundfosPump(allow_writes=...)`, replaced by `permissions=WritePermissions(...)`.
 - `GrundfosPump.command()` and `reset_alarm()`: no pump is known to take an alarm reset.
 - `GrundfosPump.set_object()`, which could have written any bytes to any object, and

@@ -7,6 +7,7 @@ import os
 import signal
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -18,6 +19,8 @@ from grundfos_ble.capture import Recorder
 from grundfos_ble.exceptions import ConnectionLost
 from grundfos_ble.genibus.objects import encode_f32, read_f32
 from grundfos_ble.pump import Faults, GrundfosPump
+from grundfos_ble.registry import alpha2go
+from grundfos_ble.registry.base import Controls
 from grundfos_ble.testing import FIXTURES, load_fixture
 from grundfos_ble.write_test import CONSENT, Snapshot, restore, run_write_test, save, saved_settings
 
@@ -372,8 +375,40 @@ async def test_an_alpha3_is_tested_with_what_it_offers(tmp_path) -> None:
     assert {ref for ref, _ in sim.sets} == {"86/10", "86/16", "90/8"}
 
 
-async def test_a_pump_without_controls_is_only_recorded(sim, run) -> None:
+def alpha_hwr(sim: SimulatedPump) -> SimulatedPump:
+    """An ALPHA HWR has no AutoNight; its own setpoints were never recorded."""
+    del sim.objects["90/8"]
     sim.type = 7
+    return sim
+
+
+@pytest.mark.parametrize("mode", [0, 2, 8, 14, 27])
+async def test_an_alpha_hwr_is_tested_from_any_usual_mode(sim, run, mode) -> None:
+    alpha_hwr(sim)
+    sim.put("86/10", sim.data("86/10")[:2] + bytes((mode,)) + sim.data("86/10")[3:])
+    sim._run()
+    before = state(sim)
+    assert await run.test(), run.text
+    after = state(sim)
+    if mode == 27:  # its setpoint lives elsewhere; the simulation leaves the last one
+        before["86/8"], after["86/8"] = before["86/8"][:3], after["86/8"][:3]
+    assert after == before
+    assert {ref for ref, _ in sim.sets} == {*WATCHED[1:-1], "86/10", "STOP", "START"}
+
+
+async def test_an_alpha_hwr_that_gives_no_setpoints_is_tested_without_them(sim, run) -> None:
+    alpha_hwr(sim)
+    for ref in ("86/14", "86/16", "86/18", "86/40"):
+        del sim.objects[ref]
+    sim.put("86/10", sim.data("86/10")[:2] + b"\x0e" + sim.data("86/10")[3:])
+    sim.put("86/8", sim.data("86/8")[:2] + b"\x0e" + sim.data("86/8")[3:])
+    assert await run.test(), run.text
+    assert "the pump holds no setpoint for it" in run.text
+
+
+async def test_a_pump_without_controls_is_only_recorded(sim, run, monkeypatch) -> None:
+    bare = replace(alpha2go.ALPHA2_GO, controls=Controls())
+    monkeypatch.setattr(alpha2go, "PROFILES", (bare,))
     assert not await run.test()
     assert "nothing to test" in run.text
     assert sim.sets == []
@@ -638,6 +673,17 @@ async def test_a_restore_works_from_a_mode_it_could_not_go_back_to(sim, run) -> 
     sim._run()
     assert await run.restore(), run.text
     assert state(sim) == before
+
+
+async def test_a_pump_that_may_rest_is_back_but_not_passed(sim, run) -> None:
+    alpha_hwr(sim).seized = True
+    before = state(sim)
+    assert not await run.test()
+    assert state(sim) == before
+    assert "THE PUMP IS NOT AS IT WAS" not in run.text
+    assert "can rest by itself" in run.text
+    assert "FAIL the motor isn't turning (0 rpm)" in run.report.read_text()
+    assert not saved_settings(run.report).exists()
 
 
 def test_settings_that_could_not_be_saved_leave_no_copy(sim, tmp_path) -> None:

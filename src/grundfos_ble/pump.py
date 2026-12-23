@@ -1,4 +1,4 @@
-"""High-level pump model: typed reads and capability probing. Writes are disabled."""
+"""High-level pump model: typed reads, capability probing and checked writes."""
 
 from __future__ import annotations
 
@@ -40,19 +40,6 @@ ABSENT_OBJECT_STATUSES: Final = frozenset({int(ObjectStatus.OPERATION_FAILED)})
 An ALPHA HWR answers an unknown object with the APDU head ``0A 81`` (ACK 2, "unknown data
 item", one data byte naming the item); that is a :class:`NackError`, handled as
 :class:`NotSupported` by the ACK, not an object status."""
-
-WRITES_ENABLED: Final = False
-"""Whether this release lets :class:`GrundfosPump` write to a pump. It does not: writes are
-implemented from captured traffic, tested against a simulated pump and tried on one ALPHA2 GO.
-While this is False every write method raises :class:`NotSupported`. What each pump
-may be sent once it is True is in its profile's
-:class:`~grundfos_ble.registry.base.Controls`.
-
-A release that turns this on still writes only through a pump created with
-:class:`~grundfos_ble.writes.WritePermissions` that allow them, so upgrading never starts writes
-on its own. The guard covers
-:class:`GrundfosPump` only: :class:`~grundfos_ble.transport.BleTransport` sends whatever
-telegram it is given."""
 
 
 # --- Results ------------------------------------------------------------------------------------
@@ -232,7 +219,8 @@ class GrundfosPump:
     def permissions(self) -> WritePermissions:
         """What this pump was created to allow; fixed for its lifetime.
 
-        Writes also need a release that supports them (:data:`WRITES_ENABLED`).
+        Writes also need a pump this release writes to
+        (:attr:`~grundfos_ble.registry.base.Profile.writes_enabled`).
         """
         return self._permissions
 
@@ -462,16 +450,16 @@ class GrundfosPump:
             return err
         return None
 
-    # -- writes (disabled in this release) ---------------------------------------------------
+    # -- writes ---------------------------------------------------
 
     def _refuse_writes(self) -> None:
-        if not WRITES_ENABLED:
-            raise NotSupported("writing to a pump is not supported in this release")
         if not self._identified:
             raise WriteRefused("which pump this is isn't known; call read_identity() first")
+        if not self.profile.writes_enabled:
+            raise NotSupported(f"writing to an {self.profile.name} is not enabled in this release")
 
     async def set_control_mode(self, mode: ControlMode, *, force: bool = False) -> WriteResult:
-        """Change the control mode and confirm it (disabled in this release).
+        """Change the control mode and confirm it.
 
         The pump then runs ``mode`` at the setpoint it has stored for it, and the change is
         refused when that is below the minimum in :attr:`permissions`. Constant flow is refused
@@ -486,7 +474,7 @@ class GrundfosPump:
     async def set_setpoint(
         self, mode: ControlMode, value: float, *, force: bool = False
     ) -> WriteResult:
-        """Write ``mode``'s setpoint, in wire units, and confirm it (disabled in this release).
+        """Write ``mode``'s setpoint, in wire units, and confirm it.
 
         This also selects ``mode`` if the pump runs another one; the pump then runs at the
         mode's old setpoint for the moment between the two writes. ``value`` must be inside the
@@ -506,7 +494,7 @@ class GrundfosPump:
     async def set_flow_limiter(
         self, *, maximum: bool, enabled: bool, limit_m3h: float | None = None
     ) -> WriteResult:
-        """Switch a flow limiter and optionally set its limit (disabled in this release).
+        """Switch a flow limiter and optionally set its limit.
 
         The limit that will apply, new or stored, must be inside the pump's range for that
         limiter and must not cross the other limiter when that one is on.
@@ -517,12 +505,12 @@ class GrundfosPump:
         )
 
     async def set_autonight(self, enabled: bool) -> WriteResult:
-        """Switch AutoNight and confirm it (disabled in this release)."""
+        """Switch AutoNight and confirm it."""
         self._refuse_writes()
         return await self._writer.set_autonight(enabled)
 
     async def start(self) -> WriteResult:
-        """Start a stopped pump and confirm it (disabled in this release).
+        """Start a stopped pump and confirm it.
 
         Allowed whoever stopped it. ADJUSTED means it runs, but in another control mode than it
         reported while stopped. A stopped pump reports a setpoint of 0, so check
@@ -532,7 +520,7 @@ class GrundfosPump:
         return await self._writer.set_running(True)
 
     async def stop(self) -> WriteResult:
-        """Stop the pump and confirm it (disabled in this release).
+        """Stop the pump and confirm it.
 
         The pump stays stopped until :meth:`start` or its panel starts it, even after a power
         cut (both measured on one ALPHA2 GO). Don't use this where something else powers the

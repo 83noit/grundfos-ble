@@ -287,18 +287,16 @@ WRITES = [
 
 
 @pytest.mark.parametrize("write", WRITES)
-async def test_writes_are_refused_before_anything_is_sent(write) -> None:
+@pytest.mark.parametrize("profile", [alpha2go.ALPHA3, alpha2go.ALPHA_HWR], ids=lambda p: p.name)
+async def test_a_pump_not_tested_yet_is_not_written_to(write, profile) -> None:
     transport = ReplayTransport([])
-    with pytest.raises(NotSupported, match="not supported in this release"):
-        await write(GrundfosPump(transport, alpha2go.ALPHA2_GO, permissions=EVERYTHING))
+    with pytest.raises(NotSupported, match="not enabled in this release"):
+        await write(GrundfosPump(transport, profile, permissions=EVERYTHING))
     assert transport.sent == []
 
 
 @pytest.mark.parametrize("write", WRITES)
-async def test_a_release_with_writes_still_needs_permissions(
-    write, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr("grundfos_ble.pump.WRITES_ENABLED", True)
+async def test_a_tested_pump_still_needs_permissions(write) -> None:
     transport = ReplayTransport([])
     pump = GrundfosPump(transport, alpha2go.ALPHA2_GO)
     assert pump.permissions == WritePermissions()

@@ -14,8 +14,10 @@ The message layer doesn't care how the bytes travel, and each pump's list of val
 data. That should make related Grundfos Bluetooth pumps (SCALA1) easier to add later, but none
 works yet.
 
-**This is an early, read-only release.** It reads what the pump is doing and its settings. The
-only thing that changes a pump is a [write test](#testing-writes-on-your-pump) you start yourself.
+**This is an early release.** It reads what the pump is doing and its settings. It can also change
+an **ALPHA2 GO**'s settings, but only the ones you allow; by default it changes nothing. On an
+ALPHA3 or ALPHA HWR it only reads until an owner's [write test](#testing-writes-on-your-pump) has
+passed on that model.
 
 It was written for the Home Assistant integration
 [ha-grundfos-ble](https://github.com/83noit/ha-grundfos-ble), but it doesn't need Home
@@ -24,9 +26,8 @@ Assistant.
 This project has nothing to do with Grundfos. Product names are only there to say which pumps
 it works with.
 
-**Safety.** A circulator pump is part of your heating. This release only reads, but later
-releases will be able to change how the pump runs, and wrong settings can stop the water
-moving. The library has been tested on one ALPHA2 GO, on ALPHA HWRs of two owners and on one
+**Safety.** A circulator pump is part of your heating. This library can change how the
+pump runs if you let it, and wrong settings can stop the water moving. The library has been tested on one ALPHA2 GO, on ALPHA HWRs of two owners and on one
 owner's ALPHA3, and comes with no warranty (see the [licence](https://github.com/83noit/grundfos-ble/blob/main/LICENSE)).
 Use it at your own risk.
 
@@ -193,10 +194,11 @@ where each item comes from, is in
 
 ## Known limitations
 
-**It can't write to a pump yet.** The write methods raise `NotSupported`. With that switch lifted
-for a test, one ALPHA2 GO XX-75 accepted its control modes, setpoints, flow limiters, AutoNight,
-stop and start on 2026-12-23. Everything on the ALPHA3 is only tested against a simulated pump. Once a release does support writes, a pump
-will only take the ones you allow, so upgrading never starts writes by itself:
+**Writing is new, and only switched on for the ALPHA2 GO.** One XX-75 passed the whole write test on
+2026-12-23. The ALPHA3 and ALPHA HWR writes come from other projects' recordings and measurements,
+and have only been tried against a simulated pump here, so their write methods raise `NotSupported`
+until an owner's test passes. A pump only takes the changes you allow, so upgrading never starts
+writes by itself:
 
     pump = GrundfosPump(
         transport,
@@ -215,11 +217,12 @@ needs a minimum, in the pump's own units (Pa, rpm or m³/s): lower setpoints are
 switching to a mode whose stored setpoint is lower. These checks live in `GrundfosPump` only: `BleTransport.request()` and the
 GENIbus encoders send whatever you give them.
 
-How the disabled write methods behave:
+How the write methods behave:
 
 - Each pump's profile says what may be written. The ALPHA2 GO takes control modes, setpoints, flow
   limiters, AutoNight, start and stop; the ALPHA3 takes control modes, the constant-pressure
-  setpoint and AutoNight; the ALPHA HWR takes nothing yet. No pump takes alarm reset.
+  setpoint and AutoNight; the ALPHA HWR takes control modes, setpoints, flow
+  limiters, start and stop. No pump takes alarm reset.
 - A constant-flow setpoint past a flow limiter that is on is refused, and so is switching to
   constant flow with such a setpoint stored. Pressure and speed setpoints can't be compared with a
   flow limit; the pump applies its limiter by itself.
@@ -260,7 +263,7 @@ rather than building frames by hand.
 
 ## Status
 
-Alpha, read-only. The process and motor values were checked against the display of one ALPHA2
+Alpha. The process and motor values were checked against the display of one ALPHA2
 GO. That pump also gave sensible-looking answers for the operation state, panel setting, flow
 limiters, AutoNight, alarms, warnings, statistics, temperatures and energy, with no fault
 active. The other objects come from recorded traffic or from documentation for related pumps.
