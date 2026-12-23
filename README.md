@@ -233,13 +233,17 @@ How the write methods behave:
 - Choosing a setting on the panel overwrites the setpoint stored for that control mode.
 - The value must be inside the range the pump itself reports. If the range can't be read, or the
   pump is stopped or under another control source, you get `WriteRefused` and nothing is sent.
+  Its `reason` says why, with the values involved, so a program can explain it in its own words.
+- A setpoint also selects its control mode. With `only_if_running=True` it is refused instead when
+  the pump runs another mode, for example because someone chose one on the panel.
 - A write is sent once and never repeated. If the acknowledgement is lost, the library reconnects
   and reads what the pump holds.
 - The result comes from reading the pump back: applied, or adjusted when the pump holds or runs
   another value. Otherwise you get `WriteFailed`, whose `outcome` says whether the pump refused it,
   changed only the control mode, took a value below your minimum, or couldn't be confirmed.
 - If a new control mode would be left running below your minimum, the library goes back to the
-  previous mode, unless someone stopped the pump or chose another mode meanwhile. If you cancel
+  previous mode, unless someone stopped the pump or chose another mode meanwhile.
+  `WriteFailed.may_be_below_minimum` says when the pump may still run too low. If you cancel
   such a write, it finishes first, which can take some seconds. After cancelling any other write,
   read the pump before trying again.
 

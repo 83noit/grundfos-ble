@@ -13,6 +13,7 @@ from grundfos_ble.exceptions import (
     NotSupported,
     ObjectError,
     ProtocolError,
+    RefusalReason,
     WriteRefused,
 )
 from grundfos_ble.genibus import classic, objects
@@ -453,15 +454,20 @@ class GrundfosPump:
 
     # -- writes ---------------------------------------------------
 
-    def _refuse_writes(self) -> None:
+    def _need_identity(self) -> None:
         if not self._identified:
-            raise WriteRefused("which pump this is isn't known; call read_identity() first")
+            raise WriteRefused(
+                RefusalReason.NOT_IDENTIFIED,
+                "which pump this is isn't known; call read_identity() first",
+            )
+
+    def _refuse_writes(self) -> None:
+        self._need_identity()
         if not self.profile.writes_enabled:
             raise NotSupported(f"writing to an {self.profile.name} is not enabled in this release")
 
     def _refuse_start_stop(self) -> None:
-        if not self._identified:
-            raise WriteRefused("which pump this is isn't known; call read_identity() first")
+        self._need_identity()
         if not self.profile.start_stop_enabled:
             raise NotSupported(
                 f"starting and stopping an {self.profile.name} is not enabled in this release"
@@ -481,7 +487,12 @@ class GrundfosPump:
         return await self._writer.set_control_mode(mode, force=force)
 
     async def set_setpoint(
-        self, mode: ControlMode, value: float, *, force: bool = False
+        self,
+        mode: ControlMode,
+        value: float,
+        *,
+        force: bool = False,
+        only_if_running: bool = False,
     ) -> WriteResult:
         """Write ``mode``'s setpoint, in wire units, and confirm it.
 
@@ -492,13 +503,19 @@ class GrundfosPump:
         on. In the other modes a limiter can't be compared with the setpoint; the pump applies it
         by itself. ``force`` sends the write even when nothing would change.
 
+        ``only_if_running`` refuses the write when the pump runs another mode, instead of selecting
+        ``mode``. Use it when your idea of the running mode may be old: someone may have chosen
+        another one on the panel. The pump is asked again just before the write.
+
         Raises :class:`WriteRefused` when nothing was sent and :class:`WriteFailed` otherwise,
         whose ``outcome`` tells a changed mode with an unchanged setpoint (PARTIAL). If the mode
         would be left running below its minimum, the pump goes back to the mode it ran before,
         and a cancellation waits for that: this can take some seconds.
         """
         self._refuse_writes()
-        return await self._writer.set_setpoint(mode, value, force=force)
+        return await self._writer.set_setpoint(
+            mode, value, force=force, only_if_running=only_if_running
+        )
 
     async def set_flow_limiter(
         self, *, maximum: bool, enabled: bool, limit_m3h: float | None = None

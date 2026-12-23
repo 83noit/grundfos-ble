@@ -33,6 +33,7 @@ from grundfos_ble.exceptions import (
     NackError,
     NotSupported,
     ProtocolError,
+    RefusalReason,
     WriteFailed,
     WriteRefused,
 )
@@ -193,19 +194,30 @@ class PumpWriter:
             before = await self._pump.read_operation()
             if control.setpoint is not None and minimum is not None:
                 stored = objects.read_f32((await self._pump.get_object(control.setpoint)).data, 2)
-                runs_at = _at_least(stored, minimum, f"the setpoint stored for control mode {mode}")
+                runs_at = _at_least(
+                    stored, minimum, f"the setpoint stored for control mode {mode}", stored=True
+                )
                 if control.flow_setpoint:
                     await self._check_flow_limiters(runs_at)
             if before.control_mode == mode and not force:
                 return WriteResult(WriteOutcome.UNCHANGED, before, before)
             _require_ready(before)
             spec, data = await self._mode_request(mode)
-            await self._send(spec, data)
-            operation = await self._confirm_mode(mode, before)
+            try:
+                await self._send(spec, data)
+                operation = await self._confirm_mode(mode, before)
+            except WriteFailed as err:
+                raise self._judged(err, before) from err.__cause__
             return WriteResult(WriteOutcome.APPLIED, before, operation, data)
 
     async def set_setpoint(
-        self, mode: ControlMode, value: float, *, force: bool, accept_low: bool = False
+        self,
+        mode: ControlMode,
+        value: float,
+        *,
+        force: bool,
+        only_if_running: bool = False,
+        accept_low: bool = False,
     ) -> WriteResult:
         """Write a mode's setpoint; see :meth:`GrundfosPump.set_setpoint`.
 
@@ -217,6 +229,8 @@ class PumpWriter:
             raise NotSupported(f"control mode {mode} has no setpoint this library can write")
         async with self._lock:
             before = await self._pump.read_operation()
+            if only_if_running:
+                _require_mode(before, mode)
             limits = control.limits.decode((await self._pump.get_object(control.limits)).data)
             target = _within(value, limits["min"], limits["max"], "setpoint")
             _at_least(target, minimum, f"setpoint {value} for control mode {mode}")
@@ -231,37 +245,80 @@ class PumpWriter:
 
             stored = objects.read_f32(current, 2)
             # Selecting the mode runs it at its stored setpoint until the new one is in place.
-            too_low = not was_running and (stored is None or stored < minimum)
+            stored_low = _is_low(stored, minimum)
+            too_low = stored_low and not was_running
             can_return = before.control_mode in self._pump.profile.controls.modes
             if too_low and not can_return and not accept_low:
                 raise WriteRefused(
+                    RefusalReason.UNEXPECTED_DATA
+                    if stored is None
+                    else RefusalReason.STORED_BELOW_MINIMUM,
                     f"control mode {mode} holds {stored}, below the minimum {minimum}, and this "
-                    f"library could not go back to control mode {before.control_mode}"
+                    f"library could not go back to control mode {before.control_mode}",
+                    value=stored,
+                    low=minimum,
                 )
+            request = None
+            if self._pump.profile.controls.mode_with_setpoint or not was_running:
+                request = await self._mode_request(mode)
+            if only_if_running:
+                # Last of all reads: the request above would undo a mode chosen since the first.
+                before = await self._pump.read_operation()
+                _require_mode(before, mode)
+                _require_ready(before)
             write = self._write_above_minimum(
-                mode, control.setpoint, current, data, before, minimum, too_low=too_low
+                mode,
+                request,
+                control.setpoint,
+                current,
+                data,
+                before,
+                minimum,
+                stored_low=stored_low,
             )
-            return await (_finish(write) if too_low else write)
+            try:
+                return await (_finish(write) if too_low else write)
+            except WriteFailed as err:
+                raise self._judged(err, before) from err.__cause__
+
+    def _judged(self, failed: WriteFailed, before: OperationState) -> WriteFailed:
+        """Say whether the pump may now run below the owner's minimum, by what it was last seen at.
+
+        A control mode the owner gave no minimum is someone else's choice, not a fault.
+        """
+        now = failed.operation
+        if now is None and failed.outcome is WriteOutcome.REJECTED:
+            now = before  # nothing changed
+        if now is None:
+            # PARTIAL: the mode runs at its stored setpoint, which was checked before.
+            low = failed.outcome is WriteOutcome.UNKNOWN
+        else:
+            minimum = self._permissions.modes.get(now.control_mode)
+            low = minimum is not None and _is_low(now.setpoint, minimum)
+        failed.may_be_below_minimum = failed.may_be_below_minimum or low
+        return failed
 
     async def _write_above_minimum(
         self,
         mode: ControlMode,
+        request: tuple[ObjectSpec, bytes] | None,
         spec: ObjectSpec,
         current: bytes,
         data: bytes,
         before: OperationState,
         minimum: float,
         *,
-        too_low: bool,
+        stored_low: bool,
     ) -> WriteResult:
         """Write a setpoint; go back to the mode that ran if this one would run below its minimum.
 
-        ``too_low`` says that the setpoint stored so far is below it.
+        ``stored_low`` says that the setpoint stored so far is below it.
         """
         try:
-            result = await self._write_setpoint(mode, spec, current, data, before)
+            result = await self._write_setpoint(mode, request, spec, current, data, before)
         except WriteFailed as err:
-            if not too_low or err.outcome is WriteOutcome.REJECTED:
+            changed_mode = before.control_mode != mode
+            if not (changed_mode and stored_low) or err.outcome is WriteOutcome.REJECTED:
                 raise
             raise await self._switch_back(err, mode, before) from err
         running = None if result.operation is None else result.operation.setpoint
@@ -273,23 +330,23 @@ class PumpWriter:
         else:
             return result
         if before.control_mode == mode:
+            low.may_be_below_minimum = True
             raise low
         raise await self._switch_back(low, mode, before)
 
     async def _write_setpoint(
         self,
         mode: ControlMode,
+        request: tuple[ObjectSpec, bytes] | None,
         spec: ObjectSpec,
         current: bytes,
         data: bytes,
         before: OperationState,
     ) -> WriteResult:
         was_running = before.control_mode == mode
-        if self._pump.profile.controls.mode_with_setpoint or not was_running:
-            request, request_data = await self._mode_request(mode)
-            if not await self._send(request, request_data):
-                # Not repeated: go on only once the pump itself says it runs this mode.
-                await self._confirm_mode(mode, before)
+        if request is not None and not await self._send(*request):
+            # Not repeated: go on only once the pump itself says it runs this mode.
+            await self._confirm_mode(mode, before)
         try:
             await self._send(spec, data)
         except WriteFailed as err:
@@ -316,6 +373,7 @@ class PumpWriter:
                 failed.outcome,
                 f"{warning}: this library can't go back to control mode {old}",
                 failed.operation,
+                may_be_below_minimum=True,
             )
         try:
             if not self._pump.transport.is_connected:
@@ -327,7 +385,11 @@ class PumpWriter:
             operation = await self._confirm_mode(ControlMode(old), before)
         except WriteRefused as err:
             return WriteFailed(
-                failed.outcome, f"{warning}: left in its present state, as {err}", failed.operation
+                failed.outcome,
+                f"{warning}: left in its present state, as {err}",
+                err.operation or failed.operation,
+                # In a mode someone chose meanwhile, what counts is what that one runs at.
+                may_be_below_minimum=err.reason is not RefusalReason.OTHER_CONTROL_MODE,
             )
         except GrundfosError as err:
             # Not its text: a Bluetooth error can hold the pump's name or address.
@@ -336,6 +398,7 @@ class PumpWriter:
                 failed.outcome,
                 f"{warning}: going back to control mode {old} failed too ({type(err).__name__})",
                 failed.operation,
+                may_be_below_minimum=True,
             )
         partial = failed.outcome is WriteOutcome.PARTIAL
         return WriteFailed(
@@ -362,7 +425,10 @@ class PumpWriter:
                 # Checked when only switching on too: the stored limit is what will apply.
                 allowed = range_spec.decode((await self._pump.get_object(range_spec)).data)
                 if allowed["limiter_id"] != current[0]:
-                    raise WriteRefused(f"the pump sent another limiter's range for {spec.key}")
+                    raise WriteRefused(
+                        RefusalReason.UNEXPECTED_DATA,
+                        f"the pump sent another limiter's range for {spec.key}",
+                    )
                 limit = _within(limit, allowed["lower_m3s"], allowed["upper_m3s"], "flow limit")
             data = encode_flow_limiter(current, enabled, None if wanted is None else limit)
             if data == current:
@@ -421,7 +487,9 @@ class PumpWriter:
                 _require_ready(before)
             elif before.operation_mode != OperationMode.STOP:
                 raise WriteRefused(
-                    f"the pump is in operation mode {before.operation_mode}, not stopped"
+                    RefusalReason.OPERATION_MODE,
+                    f"the pump is in operation mode {before.operation_mode}, not stopped",
+                    operation=before,
                 )
             await self._send_command(command)
             operation = await self._read_until(
@@ -444,7 +512,9 @@ class PumpWriter:
 
     def _need_permission(self, name: str, what: str) -> None:
         if not getattr(self._permissions, name):
-            raise WriteRefused(f"{what}: not allowed by this pump's write permissions")
+            raise WriteRefused(
+                RefusalReason.NOT_PERMITTED, f"{what}: not allowed by this pump's write permissions"
+            )
 
     def _mode_control(self, mode: ControlMode) -> tuple[ModeControl, float | None]:
         """Return how ``mode`` is written and its minimum; None only when it has no setpoint."""
@@ -452,11 +522,14 @@ class PumpWriter:
         if control is None:
             raise NotSupported(f"{self._pump.profile.name}: control mode {mode} cannot be written")
         if int(mode) not in self._permissions.modes:
-            raise WriteRefused(f"control mode {mode}: not allowed by this pump's write permissions")
+            raise WriteRefused(
+                RefusalReason.NOT_PERMITTED,
+                f"control mode {mode}: not allowed by this pump's write permissions",
+            )
         minimum = self._permissions.modes[int(mode)]
         if (control.setpoint is None) != (minimum is None):
             has = "no setpoint to hold to a minimum" if minimum is not None else "no minimum given"
-            raise WriteRefused(f"control mode {mode} has {has}")
+            raise WriteRefused(RefusalReason.NOT_PERMITTED, f"control mode {mode} has {has}")
         return control, minimum
 
     async def _editable(self, spec: ObjectSpec) -> bytes:
@@ -466,8 +539,9 @@ class PumpWriter:
         reply = await self._pump.get_object(spec)
         if reply.header.version != spec.version or len(reply.data) != spec.min_size:
             raise WriteRefused(
+                RefusalReason.UNEXPECTED_DATA,
                 f"{spec.key}: version {reply.header.version}, {len(reply.data)} bytes; can only "
-                f"write version {spec.version}, {spec.min_size} bytes"
+                f"write version {spec.version}, {spec.min_size} bytes",
             )
         return reply.data
 
@@ -476,7 +550,10 @@ class PumpWriter:
         current = await self._editable(spec)
         data = encode_control_mode_request(mode)
         if current[:2] + current[3:] != data[:2] + data[3:]:
-            raise WriteRefused(f"unexpected control-mode request {current.hex(' ')} on the pump")
+            raise WriteRefused(
+                RefusalReason.UNEXPECTED_DATA,
+                f"unexpected control-mode request {current.hex(' ')} on the pump",
+            )
         return spec, data
 
     async def _read_flow_limiter(self, name: str) -> dict[str, float | int | bool | None] | None:
@@ -497,12 +574,19 @@ class PumpWriter:
                 continue
             limit = limiter["limit_m3s"]
             if limit is None or not math.isfinite(limit):
-                raise WriteRefused(f"the {name} flow limiter is on without a usable limit")
+                raise WriteRefused(
+                    RefusalReason.UNEXPECTED_DATA,
+                    f"the {name} flow limiter is on without a usable limit",
+                )
             slack = _LIMIT_TOLERANCE * limit
             if flow > limit + slack if name == "max" else flow < limit - slack:
                 raise WriteRefused(
+                    RefusalReason.PAST_FLOW_LIMITER,
                     f"flow setpoint {flow * SECONDS_PER_HOUR:.4g} m³/h is past the {name} flow "
-                    f"limiter, on at {limit * SECONDS_PER_HOUR:.4g} m³/h"
+                    f"limiter, on at {limit * SECONDS_PER_HOUR:.4g} m³/h",
+                    value=flow,
+                    low=limit if name == "min" else None,
+                    high=limit if name == "max" else None,
                 )
 
     # -- the write ---------------------------------------------------------------------------
@@ -686,21 +770,45 @@ def _require_ready(operation: OperationState, *, or_autonight: bool = False) -> 
     (AutoNight, air venting, an external signal) cannot be confirmed from what the pump runs.
     """
     if operation.operation_mode != OperationMode.AUTO:
-        raise WriteRefused(f"the pump is in operation mode {operation.operation_mode}, not Auto")
+        raise WriteRefused(
+            RefusalReason.OPERATION_MODE,
+            f"the pump is in operation mode {operation.operation_mode}, not Auto",
+            operation=operation,
+        )
     allowed = {ControlSource.LOCAL, *([ControlSource.AUTONIGHT] if or_autonight else [])}
     if operation.control_source not in allowed:
-        raise WriteRefused(f"the pump is controlled by source {operation.control_source}")
+        raise WriteRefused(
+            RefusalReason.CONTROL_SOURCE,
+            f"the pump is controlled by source {operation.control_source}",
+            operation=operation,
+        )
 
 
 def _require_mode(operation: OperationState, *modes: int) -> None:
     if operation.control_mode not in modes:
-        raise WriteRefused(f"control mode {operation.control_mode} was chosen meanwhile")
+        raise WriteRefused(
+            RefusalReason.OTHER_CONTROL_MODE,
+            f"the pump runs control mode {operation.control_mode} now",
+            operation=operation,
+        )
 
 
-def _at_least(setpoint: float | None, minimum: float, what: str) -> float:
+def _is_low(setpoint: float | None, minimum: float) -> bool:
+    """Tell whether a setpoint is missing or below the minimum, by more than its own rounding."""
+    return setpoint is None or not setpoint >= minimum * (1 - _LIMIT_TOLERANCE)
+
+
+def _at_least(setpoint: float | None, minimum: float, what: str, *, stored: bool = False) -> float:
     """Return ``setpoint`` unless it is missing or below the owner's minimum."""
-    if setpoint is None or not setpoint >= minimum * (1 - _LIMIT_TOLERANCE):
-        raise WriteRefused(f"{what} ({setpoint}) is below the minimum allowed, {minimum}")
+    if setpoint is None:
+        raise WriteRefused(RefusalReason.UNEXPECTED_DATA, f"{what} can't be read", low=minimum)
+    if _is_low(setpoint, minimum):
+        raise WriteRefused(
+            RefusalReason.STORED_BELOW_MINIMUM if stored else RefusalReason.BELOW_MINIMUM,
+            f"{what} ({setpoint}) is below the minimum allowed, {minimum}",
+            value=setpoint,
+            low=minimum,
+        )
     return setpoint
 
 
@@ -709,12 +817,30 @@ def _within(
 ) -> float:
     """Return ``value`` if the pump allows it, or the limit it misses by a rounding error."""
     if low is None or high is None or low > high:
-        raise WriteRefused(f"the pump gave no usable range for this {what} ({low} to {high})")
-    if value is None or not math.isfinite(value):
-        raise WriteRefused(f"{value} is not a usable {what}")
+        raise WriteRefused(
+            RefusalReason.NO_RANGE,
+            f"the pump gave no usable range for this {what} ({low} to {high})",
+            value=value,
+        )
+    if value is None:
+        raise WriteRefused(RefusalReason.UNEXPECTED_DATA, f"the pump holds no usable {what}")
+    if not math.isfinite(value):
+        raise WriteRefused(
+            RefusalReason.OUT_OF_RANGE,
+            f"{value} is not a usable {what}",
+            value=value,
+            low=low,
+            high=high,
+        )
     slack = _LIMIT_TOLERANCE * max(abs(low), abs(high))
     if not low - slack <= value <= high + slack:
-        raise WriteRefused(f"{what} {value} is outside the pump's range {low} to {high}")
+        raise WriteRefused(
+            RefusalReason.OUT_OF_RANGE,
+            f"{what} {value} is outside the pump's range {low} to {high}",
+            value=value,
+            low=low,
+            high=high,
+        )
     return min(max(value, float(low)), float(high))
 
 
@@ -724,7 +850,15 @@ def _check_limiter_order(
     if not other["enabled"]:
         return
     other_limit = other["limit_m3s"]
-    if other_limit is None or (limit < other_limit if maximum else limit > other_limit):
+    if other_limit is None:
         raise WriteRefused(
-            f"flow limit {limit} m³/s conflicts with the other limiter, on at {other_limit} m³/s"
+            RefusalReason.UNEXPECTED_DATA, "the other flow limiter is on without a usable limit"
+        )
+    if limit < other_limit if maximum else limit > other_limit:
+        raise WriteRefused(
+            RefusalReason.LIMITERS_CROSS,
+            f"flow limit {limit} m³/s conflicts with the other limiter, on at {other_limit} m³/s",
+            value=limit,
+            low=other_limit if maximum else None,
+            high=None if maximum else other_limit,
         )

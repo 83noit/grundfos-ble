@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import math
+import pickle
 from dataclasses import replace
 
 import pytest
@@ -12,6 +14,7 @@ from grundfos_ble.exceptions import (
     ConnectionLost,
     GrundfosError,
     NotSupported,
+    RefusalReason,
     WriteFailed,
     WriteRefused,
 )
@@ -33,6 +36,7 @@ from grundfos_ble.registry.alpha2go import (
 from grundfos_ble.registry.base import Controls, Verified
 from grundfos_ble.testing import FIXTURES, SimulatedPump, load_fixture
 from grundfos_ble.writes import (
+    PumpWriter,
     WriteOutcome,
     WritePermissions,
     encode_flow_limiter,
@@ -798,6 +802,219 @@ async def test_start_and_stop_do_not_switch_the_settings_on(sim) -> None:
     assert sim.sets == []
 
 
+# --- What a program can tell from a refusal or a failure ------------------------------------------
+
+
+async def _refused(write) -> WriteRefused:
+    with pytest.raises(WriteRefused) as err:
+        await write
+    return err.value
+
+
+async def test_a_refusal_gives_its_reason_and_values(sim, pump) -> None:
+    allowed = _allowing(sim, modes={CC: 2500.0, CF: 1.0 * M3H, CP: 70000.0}, flow_limiters=True)
+    err = await _refused(allowed.stop())
+    assert err.reason is RefusalReason.NOT_PERMITTED
+    err = await _refused(allowed.set_setpoint(CC, 2000.0))
+    assert (err.reason, err.value, err.low) == (RefusalReason.BELOW_MINIMUM, 2000.0, 2500.0)
+    err = await _refused(allowed.set_control_mode(CP))  # 6 m stored
+    assert (err.reason, err.low) == (RefusalReason.STORED_BELOW_MINIMUM, 70000.0)
+    assert err.value == pytest.approx(58840, rel=0.01)
+    err = await _refused(pump.set_setpoint(CC, 99999.0))
+    assert (err.reason, err.value) == (RefusalReason.OUT_OF_RANGE, 99999.0)
+    assert err.low < 3000 < err.high < 99999
+    _limit(sim, "86/600", 2.0)
+    err = await _refused(allowed.set_setpoint(CF, 2.2 * M3H))
+    assert (err.reason, err.low) == (RefusalReason.PAST_FLOW_LIMITER, None)
+    assert (err.value, err.high) == (pytest.approx(2.2 * M3H), pytest.approx(2.0 * M3H))
+    _limit(sim, "86/600", 1.0)
+    err = await _refused(allowed.set_flow_limiter(maximum=False, enabled=True, limit_m3h=1.2))
+    assert (err.reason, err.low) == (RefusalReason.LIMITERS_CROSS, None)
+    assert (err.value, err.high) == (pytest.approx(1.2 * M3H), pytest.approx(1.0 * M3H))
+    data = sim.data("86/14")
+    sim.put("86/14", data + b"\x00")
+    assert (await _refused(pump.set_setpoint(CC, 3100.0))).reason is RefusalReason.UNEXPECTED_DATA
+    sim.put("86/14", data)
+    sim.put("86/13", bytes.fromhex("7fffffff") * (len(sim.data("86/13")) // 4))
+    assert (await _refused(pump.set_setpoint(CC, 3100.0))).reason is RefusalReason.NO_RANGE
+    assert sim.sets == []
+
+
+async def test_a_refusal_says_what_the_pump_was_doing(sim, pump) -> None:
+    _set_running(sim, source=104)
+    err = await _refused(pump.set_setpoint(CC, 3100.0))
+    assert err.reason is RefusalReason.CONTROL_SOURCE
+    assert err.operation.control_source == 104
+    _set_running(sim, operation=1)
+    err = await _refused(pump.set_setpoint(CC, 3100.0))
+    assert err.reason is RefusalReason.OPERATION_MODE
+    assert err.operation.operation_mode == 1
+    err = await _refused(GrundfosPump(sim, permissions=ALL).stop())
+    assert err.reason is RefusalReason.NOT_IDENTIFIED
+
+
+async def test_a_setpoint_can_be_kept_from_changing_the_mode(sim, pump) -> None:
+    result = await pump.set_setpoint(CC, 3100.0, only_if_running=True)
+    assert result.outcome is WriteOutcome.APPLIED
+    sim.sets.clear()
+    # Before the owner's minimum: what matters first is that this is no longer the mode.
+    err = await _refused(
+        _allowing(sim, modes={CP: 90000.0}).set_setpoint(CP, 60000.0, only_if_running=True)
+    )
+    assert err.reason is RefusalReason.OTHER_CONTROL_MODE
+    assert err.operation.control_mode == CC
+    assert sim.sets == []
+
+
+async def test_a_mode_chosen_during_the_checks_is_kept_too(sim, pump, monkeypatch) -> None:
+    real = sim._get
+
+    def get(ref: str) -> bytes:
+        reply = real(ref)
+        if ref == "86/10":  # the last thing read before the final check
+            sim.put("86/10", sim.data("86/10")[:2] + bytes((CP,)) + sim.data("86/10")[3:])
+            sim._run()
+        return reply
+
+    monkeypatch.setattr(sim, "_get", get)
+    err = await _refused(pump.set_setpoint(CC, 3100.0, only_if_running=True))
+    assert err.reason is RefusalReason.OTHER_CONTROL_MODE
+    assert sim.sets == []
+
+
+async def _below(sim) -> bool:
+    with pytest.raises(WriteFailed) as err:
+        await _allowing(sim, modes={CC: 2500.0}).set_setpoint(CC, 3100.0)
+    return err.value.may_be_below_minimum
+
+
+async def test_a_failure_says_when_the_pump_may_run_too_low(low) -> None:
+    low.refuse["86/14"] = 1
+    assert not await _below(low)  # it went back
+    low.refuse.clear()
+
+    def stopped(data: bytes) -> bytes:
+        low.put("86/8", b"\x01\x01" + low.data("86/8")[2:])
+        return data
+
+    low.alter["86/14"] = stopped
+    assert await _below(low)  # stopped meanwhile, so left alone
+
+
+async def test_so_does_one_in_the_mode_that_was_running(sim) -> None:
+    sim.alter["86/14"] = lambda data: data[:2] + encode_f32(2000.0) + data[6:]
+    assert await _below(sim)  # clamped
+    sim.alter.clear()
+    sim.refuse["86/14"] = 1
+    assert await _below(sim)  # still at the 2000 rpm it took before
+    _store(sim, "86/14", 3000.0)
+    sim._run()
+    assert not await _below(sim)
+
+
+async def test_a_setpoint_at_the_minimum_is_not_below_it(sim) -> None:
+    minimum = 1.8 * 9804  # the pump's float rounds it down
+    pump = _allowing(sim, modes={CP: minimum})
+    await pump.set_setpoint(CP, minimum)
+    sim.refuse["86/16"] = 1
+    with pytest.raises(WriteFailed) as err:
+        await pump.set_setpoint(CP, 20000.0)
+    assert not err.value.may_be_below_minimum
+
+
+async def test_a_clamp_that_could_not_be_read_back_may_be_too_low(sim) -> None:
+    def gone(data: bytes) -> bytes:
+        sim.connected, sim.unreachable = False, True
+        return data[:2] + encode_f32(2000.0) + data[6:]
+
+    sim.alter["86/14"] = gone
+    assert await _below(sim)
+
+
+async def test_so_may_one_on_a_pump_stopped_meanwhile(sim) -> None:
+    def stopped(data: bytes) -> bytes:
+        sim.put("86/8", b"\x01\x01" + sim.data("86/8")[2:])
+        return data[:2] + encode_f32(2000.0) + data[6:]
+
+    sim.alter["86/14"] = stopped
+    assert await _below(sim)
+
+
+@pytest.mark.parametrize("how", ["setpoint", "mode"])
+@pytest.mark.parametrize("speed", [2000.0, 3000.0])
+async def test_a_refused_change_leaves_the_old_mode_as_low_as_it_was(sim, how, speed) -> None:
+    sim.run_at = speed
+    sim._run()
+    sim.refuse["86/10"] = 1
+    pump = _allowing(sim, modes={CC: 2500.0, CP: 1.0})
+    with pytest.raises(WriteFailed) as err:
+        await (pump.set_setpoint(CP, 24510.0) if how == "setpoint" else pump.set_control_mode(CP))
+    assert err.value.may_be_below_minimum is (speed < 2500)
+
+
+@pytest.mark.parametrize(("chosen", "minimum", "low_now"), [(13, None, False), (1, 1e6, True)])
+async def test_a_mode_chosen_meanwhile_is_judged_by_itself(low, chosen, minimum, low_now) -> None:
+    def panel(data: bytes) -> bytes:
+        low.put("86/10", low.data("86/10")[:2] + bytes((chosen,)) + low.data("86/10")[3:])
+        low._run()
+        return low.data("86/14")
+
+    low.alter["86/14"] = panel
+    pump = _allowing(low, modes={CC: 2500.0, ControlMode(chosen): minimum})
+    with pytest.raises(WriteFailed, match="left in its present state") as err:
+        await pump.set_setpoint(CC, 3000.0)
+    assert err.value.may_be_below_minimum is low_now
+
+
+async def test_so_is_one_chosen_after_the_setpoint_was_refused(low, monkeypatch) -> None:
+    real = low._set
+
+    def refuse(ref: str, payload: bytes) -> bytes | None:
+        if ref != "86/14":
+            return real(ref, payload)
+        low.put("86/10", low.data("86/10")[:2] + b"\x01" + low.data("86/10")[3:])
+        low._run()
+        return b"\x01"
+
+    monkeypatch.setattr(low, "_set", refuse)
+    with pytest.raises(WriteFailed, match="left in its present state") as err:
+        await _allowing(low, modes={CC: 2500.0, PP: 1e6}).set_setpoint(CC, 3000.0)
+    assert err.value.operation.control_mode == PP
+    assert err.value.may_be_below_minimum
+
+
+async def test_a_low_value_held_but_not_run_yet_counts(sim) -> None:
+    sim.run_at = 3100.0
+    sim.alter["86/14"] = lambda data: data[:2] + encode_f32(2000.0) + data[6:]
+    assert await _below(sim)
+
+
+async def test_a_value_the_pump_does_not_hold_is_not_called_too_low(sim, pump) -> None:
+    missing = bytes.fromhex("7fffffff")
+    limiter, setpoint = sim.data("86/600"), sim.data("86/16")
+    sim.put("86/600", limiter[:1] + b"\x01" + missing + limiter[6:])
+    err = await _refused(pump.set_flow_limiter(maximum=False, enabled=True, limit_m3h=1.0))
+    assert err.reason is RefusalReason.UNEXPECTED_DATA
+    sim.put("86/600", limiter[:2] + missing + limiter[6:])
+    err = await _refused(pump.set_flow_limiter(maximum=True, enabled=True))
+    assert err.reason is RefusalReason.UNEXPECTED_DATA
+    sim.put("86/16", setpoint[:2] + missing + setpoint[6:])
+    err = await _refused(pump.set_control_mode(CP))
+    assert err.reason is RefusalReason.UNEXPECTED_DATA
+
+
+@pytest.mark.parametrize(
+    "again", [copy.copy, copy.deepcopy, lambda e: pickle.loads(pickle.dumps(e))]
+)
+def test_write_errors_can_be_copied_and_pickled(again) -> None:
+    refused = again(WriteRefused(RefusalReason.BELOW_MINIMUM, "too low", value=1.0, low=2.0))
+    assert (refused.reason, str(refused)) == (RefusalReason.BELOW_MINIMUM, "too low")
+    assert (refused.value, refused.low, refused.high) == (1.0, 2.0, None)
+    failed = again(WriteFailed(WriteOutcome.UNKNOWN, "lost", may_be_below_minimum=True))
+    assert (failed.outcome, str(failed)) == (WriteOutcome.UNKNOWN, "lost")
+    assert failed.may_be_below_minimum
+
+
 # --- One at a time -------------------------------------------------------------------------------
 
 
@@ -872,8 +1089,9 @@ async def test_failing_to_undo_it_is_said_loudly(low) -> None:
         return low.data("86/14")
 
     low.alter["86/14"] = gone
-    with pytest.raises(WriteFailed, match="MAY RUN BELOW THE MINIMUM"):
+    with pytest.raises(WriteFailed, match="MAY RUN BELOW THE MINIMUM") as err:
         await _allowing(low, modes={CC: 2500.0}).set_setpoint(CC, 3000.0)
+    assert err.value.may_be_below_minimum
 
 
 @pytest.mark.parametrize("fault", ["clamped", "not run"])
@@ -947,6 +1165,7 @@ async def test_a_failed_return_does_not_repeat_the_bluetooth_error(low, monkeypa
     with pytest.raises(WriteFailed, match="failed too") as err:
         await _allowing(low, modes={CC: 2500.0}).set_setpoint(CC, 3000.0)
     assert "Smith" not in str(err.value)
+    assert err.value.may_be_below_minimum
 
 
 async def test_a_limiter_the_pump_lacks_is_not_on(sim, pump) -> None:
@@ -969,6 +1188,15 @@ async def test_no_low_mode_is_entered_from_one_it_could_not_return_to(low) -> No
     with pytest.raises(WriteRefused, match="could not go back"):
         await _allowing(low, modes={CC: 2500.0}).set_setpoint(CC, 3000.0)
     assert low.sets == []
+
+
+async def test_putting_back_from_such_a_mode_says_when_it_may_run_low(low) -> None:
+    low.put("86/8", b"\x01\x00\x1b" + low.data("86/8")[3:])
+    low.refuse["86/14"] = 1
+    writer = PumpWriter(_allowing(low), WritePermissions(modes={CC: 2500.0}))
+    with pytest.raises(WriteFailed, match="can't go back") as err:
+        await writer.set_setpoint(CC, 3000.0, force=False, accept_low=True)
+    assert err.value.may_be_below_minimum
 
 
 async def test_a_pump_is_not_written_to_before_it_is_identified(sim) -> None:

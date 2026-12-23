@@ -7,8 +7,17 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
+### Added
+
+- `set_setpoint(..., only_if_running=True)` is refused when the pump runs another control mode,
+  instead of selecting this one. The pump is asked again just before the write.
+- `WriteRefused.reason`, a `RefusalReason`, with the refused `value`, the limits `low` and `high` and
+  the pump's `operation` where they apply.
+- `WriteFailed.may_be_below_minimum`: the pump may be left running below the owner's minimum.
+
 ### Changed
 
+- **Breaking:** `WriteRefused` takes its reason first, then the message.
 - Starting and stopping a pump is switched on by its own `Profile.start_stop_enabled`, no longer by
   `writes_enabled`. Nothing changes for the ALPHA2 GO, which has both.
 

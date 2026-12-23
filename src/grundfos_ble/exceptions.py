@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -97,13 +98,73 @@ class NotSupported(GrundfosError):
     """The pump does not expose this data item or command, or this release does not support it."""
 
 
+def _rebuild(
+    kind: type[GrundfosError], args: tuple[Any, ...], fields: dict[str, Any]
+) -> GrundfosError:
+    error = kind(*args)
+    error.__dict__.update(fields)
+    return error
+
+
+class RefusalReason(StrEnum):
+    """Why this library refused a write, for programs that show it in their own words."""
+
+    NOT_IDENTIFIED = "not_identified"
+    """Which pump this is isn't known yet: call ``read_identity()`` first."""
+    NOT_PERMITTED = "not_permitted"
+    """The owner's :class:`~grundfos_ble.writes.WritePermissions` don't allow it."""
+    BELOW_MINIMUM = "below_minimum"
+    """The setpoint asked for is below the owner's minimum, ``low``."""
+    STORED_BELOW_MINIMUM = "stored_below_minimum"
+    """The pump would run the control mode at its stored setpoint, which is below ``low``."""
+    OUT_OF_RANGE = "out_of_range"
+    """The value is outside what the pump allows, ``low`` to ``high``."""
+    NO_RANGE = "no_range"
+    """The pump gave no usable range to check the value against."""
+    PAST_FLOW_LIMITER = "past_flow_limiter"
+    """The flow is above the maximum limiter (``high``) or below the minimum one (``low``)."""
+    LIMITERS_CROSS = "limiters_cross"
+    """The maximum flow limit would be below the minimum one; the other limit is in ``low`` or
+    ``high``."""
+    OPERATION_MODE = "operation_mode"
+    """The pump is stopped, or in another operation mode this write can't be made in."""
+    CONTROL_SOURCE = "control_source"
+    """Something else controls the pump, such as AutoNight; see ``operation.control_source``."""
+    OTHER_CONTROL_MODE = "other_control_mode"
+    """The pump runs another control mode; see ``operation.control_mode``."""
+    UNEXPECTED_DATA = "unexpected_data"
+    """The pump, or a settings file, holds something this library doesn't know how to change."""
+
+
 class WriteRefused(GrundfosError):
     """This library refused a write before sending anything.
 
-    The value is outside the pump's range, a limit or object could not be read as expected, or
-    the pump is in a state where the write could do something else (stopped, or under another
-    control source).
+    ``reason`` says why. The message is English and meant for logs. ``value`` is what was refused,
+    and ``low`` and ``high`` the limits it had to keep, each None when it doesn't apply. They are in
+    the pump's own units: Pa, rpm or m³/s, flow limits included. ``operation`` is what the pump was
+    doing, when that is the reason.
     """
+
+    def __init__(
+        self,
+        reason: RefusalReason,
+        message: str,
+        *,
+        value: float | None = None,
+        low: float | None = None,
+        high: float | None = None,
+        operation: OperationState | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.value = value
+        self.low = low
+        self.high = high
+        self.operation = operation
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Pickle and copy with every field, not only the message."""
+        return _rebuild, (type(self), (self.reason, str(self)), dict(self.__dict__))
 
 
 class WriteFailed(GrundfosError):
@@ -111,16 +172,28 @@ class WriteFailed(GrundfosError):
 
     ``outcome`` says which: REJECTED (nothing changed), PARTIAL (the control mode changed, the
     setpoint did not), ADJUSTED (the pump took a setpoint below the owner's minimum) or UNKNOWN
-    (read the pump before trying again). ``operation`` is the last
-    state read from the pump, when there is one.
+    (read the pump before trying again). ``operation`` is the last state read from the pump, when
+    there is one. ``may_be_below_minimum`` is True when a setpoint or control mode write may have
+    left the pump running below the owner's minimum: warn the owner, and read the pump to see when
+    that is over.
     """
 
     def __init__(
-        self, outcome: WriteOutcome, message: str, operation: OperationState | None = None
+        self,
+        outcome: WriteOutcome,
+        message: str,
+        operation: OperationState | None = None,
+        *,
+        may_be_below_minimum: bool = False,
     ) -> None:
         super().__init__(message)
         self.outcome = outcome
         self.operation = operation
+        self.may_be_below_minimum = may_be_below_minimum
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Pickle and copy with every field, not only the message."""
+        return _rebuild, (type(self), (self.outcome, str(self)), dict(self.__dict__))
 
 
 class GrundfosConnectionError(GrundfosError):

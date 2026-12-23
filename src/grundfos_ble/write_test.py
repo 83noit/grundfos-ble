@@ -27,6 +27,7 @@ from grundfos_ble.exceptions import (
     GrundfosConnectionError,
     GrundfosError,
     NotSupported,
+    RefusalReason,
     WriteFailed,
     WriteRefused,
 )
@@ -470,7 +471,7 @@ def load(path: Path, address: str) -> Snapshot:
     """Read what :func:`save` wrote; refuse another pump's settings."""
     saved = json.loads(path.read_text(encoding="utf-8"))
     if saved["address"].upper() != address.upper():
-        raise WriteRefused(f"{path} holds another pump's settings")
+        raise WriteRefused(RefusalReason.UNEXPECTED_DATA, f"{path} holds another pump's settings")
     return Snapshot.from_json(saved["before"])
 
 
@@ -749,7 +750,7 @@ async def _put_back_whatever_happens(test: WriteTest, say: Say, how: str) -> tup
 def _f32(raw: bytes) -> float:
     value = read_f32(raw, 2)
     if value is None:
-        raise WriteRefused("a saved value is missing")
+        raise WriteRefused(RefusalReason.UNEXPECTED_DATA, "a saved value is missing")
     return value
 
 
