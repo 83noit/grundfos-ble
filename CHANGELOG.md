@@ -7,6 +7,11 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
+## [0.8.0b2] - 2026-12-23
+
+Beta. Gives programs that control a pump, such as the Home Assistant integration, what they need to
+explain a refused write and to warn their owner. It writes to the same pumps as 0.8.0b1.
+
 ### Added
 
 - `set_setpoint(..., only_if_running=True)` is refused when the pump runs another control mode,
@@ -403,7 +408,8 @@ Beta, so Home Assistant can record a pump this library doesn't support yet.
 - `grundfos_ble.testing`: a replay transport, a file format for recorded frames, and the
   recorded ALPHA2 GO frames as `FIXTURES`.
 
-[Unreleased]: https://github.com/83noit/grundfos-ble/compare/v0.8.0b1...HEAD
+[Unreleased]: https://github.com/83noit/grundfos-ble/compare/v0.8.0b2...HEAD
+[0.8.0b2]: https://github.com/83noit/grundfos-ble/compare/v0.8.0b1...v0.8.0b2
 [0.8.0b1]: https://github.com/83noit/grundfos-ble/compare/v0.7.0...v0.8.0b1
 [0.7.0]: https://github.com/83noit/grundfos-ble/compare/v0.7.0b2...v0.7.0
 [0.7.0b2]: https://github.com/83noit/grundfos-ble/compare/v0.7.0b1...v0.7.0b2
