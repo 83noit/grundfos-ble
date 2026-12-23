@@ -693,9 +693,10 @@ ALPHA2_GO_CONTROLS = Controls(
     mode_with_setpoint=True,
     flow_limiters=True,
     autonight=True,
+    commands=frozenset({Command.START, Command.STOP}),
 )
-"""As the GO app writes them in captured traffic (PP AUTOADAPT: esphome-alpha2go only). Start,
-stop and alarm reset are left out: nothing shows how to undo a stop if the client goes away."""
+"""As the GO app writes them in captured traffic, except PP AUTOADAPT, start and stop, which come
+from esphome-alpha2go. Alarm reset is left out: nobody reported it working on this pump."""
 
 ALPHA2_GO = Profile(
     name="ALPHA2 GO",

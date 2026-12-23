@@ -63,6 +63,8 @@ class SimulatedPump:
     """How many GETs after a SET answer BUSY."""
     drop_reads: int = 0
     """How many GETs after a SET lose the link."""
+    command_source: int | None = None
+    """The control source a START or STOP leaves behind; unchanged by default."""
     stray: bytes | None = None
     """One extra frame of another object ahead of the next SET's acknowledgement."""
     _stale: dict[str, tuple[int, int, bytes]] | None = None
@@ -113,6 +115,8 @@ class SimulatedPump:
         if not self.connected:
             raise ConnectionLost("not connected")
         apdu = telegram.apdu
+        if apdu.data_class == DataClass.COMMANDS:
+            return self._command(apdu.data[0])
         assert apdu.data_class == DataClass.DATA_OBJECTS
         ref = _ref(apdu.data)
         if apdu.op == Operation.GET:
@@ -145,6 +149,32 @@ class SimulatedPump:
                 return reply
         self.connected = False  # as BleTransport does when no reply comes
         raise RequestTimeout("no reply")
+
+    def _command(self, command: int) -> Telegram:
+        """START or STOP; the faults apply to them by name."""
+        name = {5: "STOP", 6: "START"}[command]
+        self.log.append(name)
+        if name in self.lose_request:
+            self.lose_request.discard(name)
+            self.connected = False
+            raise RequestTimeout("no reply")
+        self.sets.append((name, b""))
+        ack = 2 if name in self.refuse else 0
+        if not ack and name not in self.ignore:
+            if self.lag:
+                self._stale, self._stale_reads = dict(self.objects), self.lag
+            running = self.data(RUNNING)
+            source = running[0] if self.command_source is None else self.command_source
+            self.put(RUNNING, bytes((source, int(name == "STOP"))) + running[2:])
+            self._run()
+            if name in self.alter:
+                self.put(RUNNING, self.alter[name](self.data(RUNNING)))
+        if name in self.lose_reply:
+            self.lose_reply.discard(name)
+            self.connected = False
+            raise RequestTimeout("no reply")
+        apdu = Apdu(DataClass.COMMANDS, ack, b"")
+        return Telegram(SD_REPLY, BLE_MASTER_ADDRESS, BLE_PUMP_ADDRESS, (apdu,))
 
     def _get(self, ref: str) -> bytes:
         objects = self.objects
@@ -182,6 +212,9 @@ class SimulatedPump:
         """Bring the realised operation in line with the request and the stored setpoints."""
         running = self.data(RUNNING)
         mode = self.data(MODE_REQUEST)[2]
+        if running[1] == 1:
+            self.put(RUNNING, running[:3] + bytes(4))  # measured: a stopped pump reports 0
+            return
         setpoint = running[3:7]
         if mode in SETPOINT_OF:
             setpoint = self.data(SETPOINT_OF[mode])[2:6]

@@ -59,7 +59,7 @@ and has been measured on the ALPHA2 GO.
 | Class | Use here | Status |
 |---|---|---|
 | 2 measured data | IDs 148/149/150 = unit family/type/version (`34 06 00`) | captured; advert bytes agree (measured) |
-| 3 commands | 2 reset alarm (SCALA1), 5 stop, 6 start, 7 remote, 8 local, 21 constant flow, 22 constant speed, 23 proportional pressure, 24 constant pressure, 25 min, 26 max | captured (5, 6 tested by others), rest documented |
+| 3 commands | 2 reset alarm (SCALA1), 5 stop, 6 start (while stopped, 86/8 reports setpoint 0; a stop outlasts a power cut), 7 remote, 8 local, 21 constant flow, 22 constant speed, 23 proportional pressure, 24 constant pressure, 25 min, 26 max | 5, 6 measured on an ALPHA2 GO, rest documented |
 | 5 reference values | ID 1 `ref_rem` answers 255 = unsupported | captured |
 | 7 ASCII strings | 1 product name, 8 product number, 9 serial, 10 production code, 17 unit name, 19 model, 21 GSC file, 50 software, 58 BLE software, 100 ECU id; reply = NUL-terminated string | captured |
 | INFO | head byte VI/BO/SIF, UNIT/ZERO/RANGE, Grundfos unit table | spec |

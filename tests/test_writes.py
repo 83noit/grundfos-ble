@@ -36,6 +36,7 @@ M3H = 1 / 3600
 def writes_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("grundfos_ble.pump.WRITES_ENABLED", True)
     monkeypatch.setattr("grundfos_ble.writes.CONFIRM_TIMEOUT", 0.05)
+    monkeypatch.setattr("grundfos_ble.writes.RUN_STATE_TIMEOUT", 0.05)
     monkeypatch.setattr("grundfos_ble.writes.CONFIRM_INTERVAL", 0.001)
 
 
@@ -482,6 +483,107 @@ async def test_autonight(sim, pump) -> None:
     ((_, data),) = sim.sets
     request = Telegram.request(objects.set_request(ObjectRef(90, 8), 333, 1, data))
     assert request.encode() == GO_SET_AUTONIGHT_ON
+
+
+# --- Start and stop -----------------------------------------------------------------------------
+
+
+def _operation_mode(sim: SimulatedPump) -> int:
+    return sim.data("86/8")[1]
+
+
+async def test_stop_and_start_are_one_command_each(sim, pump) -> None:
+    stopped = await pump.stop()
+    assert stopped.outcome is WriteOutcome.APPLIED
+    assert (stopped.before.operation_mode, stopped.operation.operation_mode) == (0, 1)
+    started = await pump.start()
+    assert started.outcome is WriteOutcome.APPLIED
+    assert (started.before.operation_mode, started.operation.operation_mode) == (1, 0)
+    assert started.before.setpoint == 0.0
+    assert started.operation.setpoint == stopped.before.setpoint
+    assert [name for name, _ in sim.sets] == ["STOP", "START"]
+
+
+async def test_a_pump_already_there_gets_no_command(sim, pump) -> None:
+    assert (await pump.start()).outcome is WriteOutcome.UNCHANGED
+    _set_running(sim, operation=1)
+    assert (await pump.stop()).outcome is WriteOutcome.UNCHANGED
+    assert sim.sets == []
+
+
+@pytest.mark.parametrize("command", ["stop", "start"])
+async def test_a_command_with_a_lost_answer_is_read_back_not_repeated(sim, pump, command) -> None:
+    _set_running(sim, operation=int(command == "start"))
+    sim.lose_reply.add(command.upper())
+    assert (await getattr(pump, command)()).outcome is WriteOutcome.APPLIED
+    assert sim.log.count(command.upper()) == 1
+    _set_running(sim, operation=int(command == "start"))
+    sim.lose_request.add(command.upper())
+    with pytest.raises(WriteFailed) as err:
+        await getattr(pump, command)()
+    assert err.value.outcome is WriteOutcome.UNKNOWN
+    assert sim.log.count(command.upper()) == 2
+
+
+@pytest.mark.parametrize("command", ["stop", "start"])
+async def test_a_refused_or_ignored_command_is_a_failure(sim, pump, command) -> None:
+    _set_running(sim, operation=int(command == "start"))
+    before = _operation_mode(sim)
+    sim.ignore.add(command.upper())
+    with pytest.raises(WriteFailed) as err:
+        await getattr(pump, command)()
+    assert (err.value.outcome, err.value.operation.operation_mode) == (WriteOutcome.UNKNOWN, before)
+    sim.refuse[command.upper()] = 1
+    with pytest.raises(WriteFailed) as err:
+        await getattr(pump, command)()
+    assert err.value.outcome is WriteOutcome.REJECTED
+
+
+async def test_a_slow_start_is_waited_for(sim, pump, monkeypatch) -> None:
+    monkeypatch.setattr("grundfos_ble.writes.CONFIRM_TIMEOUT", 0)
+    monkeypatch.setattr("grundfos_ble.writes.RUN_STATE_TIMEOUT", 5)
+    _set_running(sim, operation=1)
+    sim.lag = 10
+    assert (await pump.start()).outcome is WriteOutcome.APPLIED
+
+
+@pytest.mark.parametrize("source", [2, 5, 104])
+async def test_start_works_whoever_stopped_the_pump_but_stop_does_not_overrule(
+    sim, pump, source
+) -> None:
+    _set_running(sim, source=source)
+    with pytest.raises(WriteRefused):
+        await pump.stop()
+    assert sim.sets == []
+    _set_running(sim, source=source, operation=1)
+    assert (await pump.start()).outcome is WriteOutcome.APPLIED
+
+
+@pytest.mark.parametrize("operation", [2, 3, 7])
+async def test_a_pump_in_another_state_is_neither_started_nor_stopped(sim, pump, operation) -> None:
+    _set_running(sim, operation=operation)
+    for write in (pump.start, pump.stop):
+        with pytest.raises(WriteRefused):
+            await write()
+    assert sim.sets == []
+
+
+async def test_a_start_into_another_mode_or_source_is_reported(sim, pump) -> None:
+    sim.command_source = 2
+    assert (await pump.stop()).control_source_changed
+    sim.alter["START"] = lambda data: data[:2] + bytes((PP,)) + data[3:]
+    started = await pump.start()
+    assert started.outcome is WriteOutcome.ADJUSTED
+    assert started.operation.control_mode == PP
+
+
+@pytest.mark.parametrize("profile", [ALPHA3, ALPHA_HWR], ids=lambda p: p.name)
+async def test_other_pumps_are_neither_started_nor_stopped(sim, profile) -> None:
+    pump = GrundfosPump(sim, profile, allow_writes=True)
+    for write in (pump.start, pump.stop):
+        with pytest.raises(NotSupported):
+            await write()
+    assert sim.log == []
 
 
 # --- What each pump offers ------------------------------------------------------------------------

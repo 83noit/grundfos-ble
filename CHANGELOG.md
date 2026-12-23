@@ -8,15 +8,17 @@ the API or change defaults; a patch release only fixes bugs.
 ## [Unreleased]
 
 Writes are still off in this release: every write method raises `NotSupported`. What changed is
-how they will work, tested against a simulated pump only.
+how they will work, tested against a simulated pump and on one ALPHA2 GO.
 
 ### Added
 
 - `Profile.controls`: what may be written to each pump, and how. Anything a profile doesn't offer
-  is refused. The ALPHA HWR offers nothing yet, and no pump offers start, stop or alarm reset.
+  is refused. The ALPHA HWR offers nothing yet, and no pump offers alarm reset.
 - `WriteResult` and `WriteOutcome`, returned by the write methods, and the exceptions
   `WriteRefused` (nothing was sent) and `WriteFailed` (sent, but refused, half applied or
   unconfirmed).
+- `start()` and `stop()` return a `WriteResult` once the pump reports the new state, on the ALPHA2 GO
+  only. `command()` no longer sends them.
 - `set_control_mode(..., minimum=...)` refuses a mode whose stored setpoint is lower.
 - A recording of an ALPHA2 GO XX-75's setpoints, their limits and the flow limiter ranges.
 

@@ -274,6 +274,8 @@ class GrundfosPump:
     async def command(self, command_id: int) -> None:
         """Send a class-3 command and check it was accepted (disabled in this release)."""
         self._refuse_writes()
+        if command_id in (Command.START, Command.STOP):
+            raise NotSupported("use start() or stop(), which confirm the result")
         if command_id not in self.profile.controls.commands:
             raise NotSupported(f"{self.profile.name}: command {command_id} cannot be sent")
         reply = await self._request(classic.command(command_id))
@@ -518,13 +520,26 @@ class GrundfosPump:
         self._refuse_writes()
         return await self._writer.set_autonight(enabled)
 
-    async def start(self) -> None:
-        """Class-3 START (disabled in this release)."""
-        await self.command(Command.START)
+    async def start(self) -> WriteResult:
+        """Start a stopped pump and confirm it (disabled in this release).
 
-    async def stop(self) -> None:
-        """Class-3 STOP (disabled in this release)."""
-        await self.command(Command.STOP)
+        Allowed whoever stopped it. ADJUSTED means it runs, but in another control mode than it
+        reported while stopped. A stopped pump reports a setpoint of 0, so check
+        ``operation.setpoint`` to see what it runs at.
+        """
+        self._refuse_writes()
+        return await self._writer.set_running(True)
+
+    async def stop(self) -> WriteResult:
+        """Stop the pump and confirm it (disabled in this release).
+
+        The pump stays stopped until :meth:`start` or its panel starts it, even after a power
+        cut (both measured on one ALPHA2 GO). Don't use this where something else powers the
+        pump when circulation is needed: it would have power and not turn. Refused unless the
+        pump runs normally under its own control.
+        """
+        self._refuse_writes()
+        return await self._writer.set_running(False)
 
     async def reset_alarm(self) -> None:
         """Class-3 RESET ALARM (disabled in this release).

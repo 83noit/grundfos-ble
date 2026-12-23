@@ -34,8 +34,6 @@ from grundfos_ble.writes import (
 )
 
 from .conftest import (
-    CONSTRUCTED_START,
-    CONSTRUCTED_STOP,
     FIXTURES,
     GO_SET_CONTROL_MODE_14,
     GO_SET_CP_SETPOINT_2_5M,
@@ -303,27 +301,30 @@ async def test_a_release_with_writes_still_needs_allow_writes(
     assert transport.sent == []
 
 
-async def test_no_pump_offers_start_stop_or_alarm_reset(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_raw_commands_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("grundfos_ble.pump.WRITES_ENABLED", True)
     for profile in alpha2go.PROFILES:
         transport = ReplayTransport([])
         pump = GrundfosPump(transport, profile, allow_writes=True)
-        for command in (pump.start, pump.stop, pump.reset_alarm):
-            with pytest.raises(NotSupported, match="cannot be sent"):
-                await command()
+        for command in (alpha2go.Command.START, alpha2go.Command.STOP):
+            with pytest.raises(NotSupported, match="which confirm"):
+                await pump.command(command)
+        with pytest.raises(NotSupported, match="cannot be sent"):
+            await pump.reset_alarm()
         assert transport.sent == []
 
 
 async def test_a_command_the_profile_offers_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("grundfos_ble.pump.WRITES_ENABLED", True)
     ack = Telegram.request(classic_apdu(3, 0, b""), da=0xF8, sa=0xE7, sd=0x24).encode()
-    transport = ReplayTransport([_reply(CONSTRUCTED_START, ack), _reply(CONSTRUCTED_STOP, ack)])
-    commands = frozenset({alpha2go.Command.START, alpha2go.Command.STOP})
-    profile = replace(alpha2go.ALPHA2_GO, controls=Controls(commands=commands))
-    pump = GrundfosPump(transport, profile, allow_writes=True)
-    await pump.start()
-    await pump.stop()
-    assert transport.sent == [CONSTRUCTED_START, CONSTRUCTED_STOP]
+    request = Telegram.request(classic_apdu(3, 2, b"\x02")).encode()
+    transport = ReplayTransport([_reply(request, ack)])
+    controls = Controls(commands=frozenset({alpha2go.Command.RESET_ALARM}))
+    pump = GrundfosPump(
+        transport, replace(alpha2go.ALPHA2_GO, controls=controls), allow_writes=True
+    )
+    await pump.reset_alarm()
+    assert transport.sent == [request]
 
 
 async def test_no_limits_are_known_for_a_mode_without_a_setpoint() -> None:

@@ -166,21 +166,25 @@ where each item comes from, is in
 
 ## Known limitations
 
-**It can't write to a pump yet.** The write methods raise `NotSupported`, and this project has
-never sent a write to a pump. The code that builds write frames is only tested against frames
-recorded from the Grundfos GO app. Once a release does support writes, a pump will only write
+**It can't write to a pump yet.** The write methods raise `NotSupported`. With that switch lifted
+for a test, one ALPHA2 GO XX-75 accepted its control modes, setpoints, flow limiters, AutoNight,
+stop and start on 2026-12-23. Everything on the ALPHA3 is only tested against a simulated pump. Once a release does support writes, a pump will only write
 if you created it with `GrundfosPump(transport, allow_writes=True)`, so upgrading never starts
 writes by itself. That check lives in `GrundfosPump` only: `BleTransport.request()` and the
 GENIbus encoders send whatever you give them.
 
-How the disabled write methods behave, so far only against a simulated pump:
+How the disabled write methods behave:
 
 - Each pump's profile says what may be written. The ALPHA2 GO takes control modes, setpoints, flow
-  limiters and AutoNight; the ALPHA3 takes control modes, the constant-pressure setpoint and
-  AutoNight; the ALPHA HWR takes nothing yet. No pump takes start, stop or alarm reset.
+  limiters, AutoNight, start and stop; the ALPHA3 takes control modes, the constant-pressure
+  setpoint and AutoNight; the ALPHA HWR takes nothing yet. No pump takes alarm reset.
 - A constant-flow setpoint past a flow limiter that is on is refused, and so is switching to
   constant flow with such a setpoint stored. Pressure and speed setpoints can't be compared with a
   flow limit; the pump applies its limiter by itself.
+- **A stopped pump stays stopped, even after a power cut** (measured on an ALPHA2 GO, 75 s without
+  power). Don't stop it this way if a relay or thermostat powers it when circulation is needed: it
+  would have power and not turn. `start()` or a button on its panel starts it again.
+- Choosing a setting on the panel overwrites the setpoint stored for that control mode.
 - The value must be inside the range the pump itself reports. If the range can't be read, or the
   pump is stopped or under another control source, you get `WriteRefused` and nothing is sent.
 - A write is sent once and never repeated. If the acknowledgement is lost, the library reconnects

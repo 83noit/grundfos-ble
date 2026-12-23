@@ -34,12 +34,13 @@ from grundfos_ble.exceptions import (
     WriteFailed,
     WriteRefused,
 )
-from grundfos_ble.genibus import objects
+from grundfos_ble.genibus import classic, objects
 from grundfos_ble.genibus.apdu import Ack
 from grundfos_ble.genibus.objects import ObjectStatus
 from grundfos_ble.genibus.telegram import Telegram
 from grundfos_ble.registry.alpha2go import (
     SECONDS_PER_HOUR,
+    Command,
     ControlMode,
     ControlSource,
     OperationMode,
@@ -56,6 +57,9 @@ CONFIRM_TIMEOUT: Final = 6.0
 
 The GO app's capture shows changes within about 2.3 s on an ALPHA2 GO, and ha-grundfos-ble#9
 allows an ALPHA3 three readings two seconds apart. Not measured by this project."""
+RUN_STATE_TIMEOUT: Final = 20.0
+"""Seconds a start or stop is given to show. One ALPHA2 GO reported each within 0.2 s and turned at
+full speed about 1 s after a START; another user saw about 13 s (esphome-alpha2go#3)."""
 CONFIRM_INTERVAL: Final = 0.5
 """Seconds between two readings while waiting for a write to show."""
 _LIMIT_TOLERANCE: Final = 1e-5
@@ -87,9 +91,9 @@ class WriteResult:
 
     outcome: WriteOutcome
     before: OperationState | None = None
-    """What the pump was running before the write (control mode and setpoint writes)."""
+    """What the pump was running before the write (not for flow limiters and AutoNight)."""
     operation: OperationState | None = None
-    """What the pump runs now (control mode and setpoint writes)."""
+    """What the pump runs now (not for flow limiters and AutoNight)."""
     data: bytes = b""
     """The written object as the pump holds it now."""
 
@@ -244,6 +248,39 @@ class PumpWriter:
             await self._send(spec, data)
             return await self._confirm_object(spec, current, data, flag=0)
 
+    async def set_running(self, running: bool) -> WriteResult:
+        """Start or stop the pump; see :meth:`GrundfosPump.start` and :meth:`GrundfosPump.stop`."""
+        command = Command.START if running else Command.STOP
+        if command not in self._pump.profile.controls.commands:
+            raise NotSupported(f"{self._pump.profile.name}: {command.name} cannot be sent")
+        wanted = OperationMode.AUTO if running else OperationMode.STOP
+        async with self._lock:
+            before = await self._pump.read_operation()
+            if before.operation_mode == wanted:
+                return WriteResult(WriteOutcome.UNCHANGED, before, before)
+            if not running:
+                _require_ready(before)
+            elif before.operation_mode != OperationMode.STOP:
+                raise WriteRefused(
+                    f"the pump is in operation mode {before.operation_mode}, not stopped"
+                )
+            await self._send_command(command)
+            operation = await self._read_until(
+                self._pump.read_operation,
+                lambda op: op.operation_mode == wanted,
+                timeout=RUN_STATE_TIMEOUT,
+            )
+        if operation.operation_mode != wanted:
+            raise WriteFailed(
+                WriteOutcome.UNKNOWN,
+                f"sent {command.name}; the pump reports operation mode {operation.operation_mode}",
+                operation,
+            )
+        # Not the setpoint: a stopped ALPHA2 GO reports 0 (measured), so any start would differ.
+        same_mode = operation.control_mode == before.control_mode
+        outcome = WriteOutcome.APPLIED if same_mode else WriteOutcome.ADJUSTED
+        return WriteResult(outcome, before, operation)
+
     # -- before the write --------------------------------------------------------------------
 
     def _mode_control(self, mode: ControlMode) -> ModeControl:
@@ -332,14 +369,33 @@ class PumpWriter:
             )
         return True
 
+    async def _send_command(self, command: Command) -> bool:
+        """Send a class-3 command, once. True when acknowledged, False when the answer was lost."""
+        try:
+            reply = await self._pump.transport.request(Telegram.request(classic.command(command)))
+            classic.parse_command_reply(reply.apdu, reply.raw)
+        except NackError as err:
+            raise WriteFailed(
+                WriteOutcome.REJECTED, f"the pump refused {command.name}: {err}"
+            ) from err
+        except GrundfosError as err:
+            _LOGGER.debug("No acknowledgement for %s (%s); reading it back", command.name, err)
+            return False
+        return True
+
     # -- after the write ---------------------------------------------------------------------
 
     async def _read_until[T](
-        self, read: Callable[[], Awaitable[T]], done: Callable[[T], bool]
+        self,
+        read: Callable[[], Awaitable[T]],
+        done: Callable[[T], bool],
+        *,
+        timeout: float | None = None,
     ) -> T:
         """Read until ``done`` or the deadline and return the last value; reconnect once."""
         now = asyncio.get_running_loop().time
-        deadline = now() + CONFIRM_TIMEOUT
+        allowed = CONFIRM_TIMEOUT if timeout is None else timeout
+        deadline = now() + allowed
         reconnected = False
         try:
             while True:
@@ -350,7 +406,7 @@ class PumpWriter:
                         raise
                     reconnected = True
                     await self._pump.transport.connect()
-                    deadline = now() + CONFIRM_TIMEOUT
+                    deadline = now() + allowed
                     continue
                 except ProtocolError:
                     if now() >= deadline:
