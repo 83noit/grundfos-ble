@@ -171,20 +171,21 @@ never sent a write to a pump. The code that builds write frames is only tested a
 recorded from the Grundfos GO app. Once a release does support writes, a pump will only write
 if you created it with `GrundfosPump(transport, allow_writes=True)`, so upgrading never starts
 writes by itself. That check lives in `GrundfosPump` only: `BleTransport.request()` and the
-GENIbus encoders send whatever you give them. Before writes can be switched on, at least these
-need fixing:
+GENIbus encoders send whatever you give them.
 
-- `set_flow_limiter` doesn't check the limit against the pump's range, so it takes 0,
-  negative, NaN and huge values. A maximum flow near zero could stop water moving through a
-  circuit.
-- `set_setpoint` skips its range check when the factory limits aren't available.
-- `Access` and `MODES_SEEN_ON_ALPHA2_GO` aren't enforced, so objects whose meaning nobody knows
-  could be written.
-- `set_setpoint` writes the control mode first. If the second write then fails, the mode has
-  already changed and the error doesn't tell you. The value read back is returned but not
-  compared, and the pump quietly clamps what it gets.
-- Read-modify-write builds the object again instead of patching the raw bytes.
-- Cancelling halfway through a write can leave part of a SET at the pump.
+How the disabled write methods behave, so far only against a simulated pump:
+
+- Each pump's profile says what may be written. The ALPHA2 GO takes control modes, setpoints, flow
+  limiters and AutoNight; the ALPHA3 takes control modes, the constant-pressure setpoint and
+  AutoNight; the ALPHA HWR takes nothing yet. No pump takes start, stop or alarm reset.
+- The value must be inside the range the pump itself reports. If the range can't be read, or the
+  pump is stopped or under another control source, you get `WriteRefused` and nothing is sent.
+- A write is sent once and never repeated. If the acknowledgement is lost, the library reconnects
+  and reads what the pump holds.
+- The result comes from reading the pump back: applied, or adjusted when the pump holds or runs
+  another value. Otherwise you get `WriteFailed`, whose `outcome` says whether the pump refused
+  it, changed only the control mode, or couldn't be confirmed. If you cancel a write, read the
+  pump before trying again.
 
 Reads have a limit too: the advertisement parser only checks the length, not the `03 01 00`
 prefix.

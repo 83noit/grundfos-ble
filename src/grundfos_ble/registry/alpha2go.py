@@ -13,7 +13,16 @@ from dataclasses import replace
 from enum import IntEnum
 
 from grundfos_ble.genibus.objects import ObjectRef
-from grundfos_ble.registry.base import Access, Field, Kind, ObjectSpec, Profile, Verified
+from grundfos_ble.registry.base import (
+    Access,
+    Controls,
+    Field,
+    Kind,
+    ModeControl,
+    ObjectSpec,
+    Profile,
+    Verified,
+)
 
 FAMILY = 52
 TYPE = 6
@@ -81,17 +90,6 @@ PRESSURE_MODES = frozenset(
 )
 SPEED_MODES = frozenset({ControlMode.CONSTANT_CURVE})
 FLOW_MODES = frozenset({ControlMode.CONSTANT_FLOW, ControlMode.FLOWADAPT})
-
-MODES_SEEN_ON_ALPHA2_GO = frozenset(
-    {
-        ControlMode.CONSTANT_PRESSURE,
-        ControlMode.PROPORTIONAL_PRESSURE,
-        ControlMode.CONSTANT_CURVE,
-        ControlMode.CONSTANT_FLOW,
-        ControlMode.PP_AUTOADAPT,
-        ControlMode.CP_AUTOADAPT,
-    }
-)
 
 
 class OperationMode(IntEnum):
@@ -674,6 +672,27 @@ OPTIONAL_OBJECTS: tuple[ObjectSpec, ...] = (
 )
 """Objects a pump may or may not answer; probed once per setup."""
 
+
+def _with_setpoint(mode: ControlMode) -> ModeControl:
+    return ModeControl(setpoint=USER_SETPOINTS[mode], limits=FACTORY_LIMITS[mode])
+
+
+ALPHA2_GO_CONTROLS = Controls(
+    modes={
+        ControlMode.CONSTANT_PRESSURE: _with_setpoint(ControlMode.CONSTANT_PRESSURE),
+        ControlMode.PROPORTIONAL_PRESSURE: _with_setpoint(ControlMode.PROPORTIONAL_PRESSURE),
+        ControlMode.CONSTANT_CURVE: _with_setpoint(ControlMode.CONSTANT_CURVE),
+        ControlMode.CONSTANT_FLOW: _with_setpoint(ControlMode.CONSTANT_FLOW),
+        ControlMode.PP_AUTOADAPT: ModeControl(),
+        ControlMode.CP_AUTOADAPT: ModeControl(),
+    },
+    mode_with_setpoint=True,
+    flow_limiters=True,
+    autonight=True,
+)
+"""As the GO app writes them in captured traffic (PP AUTOADAPT: esphome-alpha2go only). Start,
+stop and alarm reset are left out: nothing shows how to undo a stop if the client goes away."""
+
 ALPHA2_GO = Profile(
     name="ALPHA2 GO",
     family=FAMILY,
@@ -703,6 +722,7 @@ ALPHA2_GO = Profile(
             ENERGY,
         )
     },
+    controls=ALPHA2_GO_CONTROLS,
 )
 
 ALPHA_HWR = Profile(
@@ -720,6 +740,9 @@ it has no AutoNight and leaves the electronics temperature (87/69 @32) at zero b
 temperature-range mode (27) keeps its setpoint in an object this library does not read. Older
 pump software (V03.00) answers the motor state as version 2 with the v3 layout
 (``testdata/alpha_hwr/motor-v2-*``), which :data:`MOTOR_STATE` accepts.
+
+It has no controls: it takes a setpoint through the local request 86/6, which carries the run
+state too, followed by a write of 84/1, and this library does not implement that sequence.
 """
 
 # --- ALPHA3 (family 52, type 1) ----------------------------------------------------------------
@@ -789,6 +812,20 @@ temperature is not read from this version."""
 ALPHA3_ALARMS = replace(ALARMS, type=TYPE_ALPHA3_FAULT_ARRAY, source=_A3R)
 ALPHA3_WARNINGS = replace(WARNINGS, type=TYPE_ALPHA3_FAULT_ARRAY, source=_A3R)
 
+ALPHA3_CONTROLS = Controls(
+    modes={
+        ControlMode.CONSTANT_PRESSURE: _with_setpoint(ControlMode.CONSTANT_PRESSURE),
+        ControlMode.PROPORTIONAL_PRESSURE: ModeControl(),
+        ControlMode.CONSTANT_CURVE: ModeControl(),
+        ControlMode.PP_AUTOADAPT: ModeControl(),
+        ControlMode.CP_AUTOADAPT: ModeControl(),
+        ControlMode.AUTOADAPT_COMBINED: ModeControl(),
+    },
+    autonight=True,
+)
+"""What ha-grundfos-ble#9 wrote to one ALPHA3 25-60 180. Only the constant-pressure setpoint was
+written there, on its own, so the other modes offer none."""
+
 ALPHA3 = Profile(
     name="ALPHA3",
     family=FAMILY,
@@ -811,6 +848,7 @@ ALPHA3 = Profile(
             ENERGY,
         )
     },
+    controls=ALPHA3_CONTROLS,
 )
 """The ALPHA3 (family 52, type 1), from an ALPHA3 25-40 180's recording
 checked against the Grundfos GO app, and an ALPHA3 25-60 180's in ha-grundfos-ble#9.

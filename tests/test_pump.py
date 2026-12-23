@@ -1,5 +1,6 @@
 """GrundfosPump against recorded frames via the replay transport."""
 
+from dataclasses import replace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -16,24 +17,23 @@ from grundfos_ble.genibus.objects import ObjectRef
 from grundfos_ble.genibus.telegram import Telegram
 from grundfos_ble.pump import (
     GrundfosPump,
-    UserSetpoint,
     decode_fault_array,
     decode_flow_limiter,
     decode_operation,
     decode_statistics,
     decode_user_setpoint,
+)
+from grundfos_ble.registry import alpha2go
+from grundfos_ble.registry.alpha2go import ControlMode
+from grundfos_ble.registry.base import Controls, ObjectSpec
+from grundfos_ble.testing import Exchange, ReplayTransport, load_fixture
+from grundfos_ble.writes import (
     encode_control_mode_request,
     encode_flow_limiter,
     encode_user_setpoint,
 )
-from grundfos_ble.registry import alpha2go
-from grundfos_ble.registry.alpha2go import ControlMode
-from grundfos_ble.registry.base import ObjectSpec
-from grundfos_ble.testing import Exchange, ReplayTransport, load_fixture
 
 from .conftest import (
-    CONSTRUCTED_SET_ACK_FAILED,
-    CONSTRUCTED_SET_ACK_OK,
     CONSTRUCTED_START,
     CONSTRUCTED_STOP,
     FIXTURES,
@@ -251,7 +251,7 @@ def test_encoders_match_go_app_frames() -> None:
         ).encode()
         == GO_SET_CONTROL_MODE_14
     )
-    current = UserSetpoint(feedback_id=4, setpoint=40000.0, kp=0.6, ti=1.2, td=0.0)
+    current = bytes.fromhex("0004471c40003f19999a3f99999a00000000")
     data = encode_user_setpoint(current, 24510.0)
     assert (
         Telegram.request(set_request(ObjectRef(86, 16), 302, 1, data)).encode()
@@ -259,7 +259,7 @@ def test_encoders_match_go_app_frames() -> None:
     )
     # Max limiter: captured "off, 2.00 m³/h" written back as "on, 3.0 m³/h".
     before = bytes.fromhex("01003a11a5af3f0000004000000000000000")
-    data = encode_flow_limiter(before, True, 3.0)
+    data = encode_flow_limiter(before, True, 3.0 / 3600)
     assert (
         Telegram.request(set_request(ObjectRef(86, 600), 895, 1, data)).encode()
         == GO_SET_MAX_LIMITER_3_0
@@ -279,7 +279,6 @@ WRITES = [
     pytest.param(lambda p: p.stop(), id="stop"),
     pytest.param(lambda p: p.reset_alarm(), id="reset-alarm"),
     pytest.param(lambda p: p.command(alpha2go.Command.START), id="command"),
-    pytest.param(lambda p: p.set_object(alpha2go.AUTONIGHT, b"\x01"), id="set-object"),
 ]
 
 
@@ -304,42 +303,32 @@ async def test_a_release_with_writes_still_needs_allow_writes(
     assert transport.sent == []
 
 
-async def test_write_path_sends_go_app_frames(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_no_pump_offers_start_stop_or_alarm_reset(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("grundfos_ble.pump.WRITES_ENABLED", True)
-    transport = ReplayTransport(
-        [
-            _reply(GO_SET_CONTROL_MODE_14, CONSTRUCTED_SET_ACK_OK),
-            _reply(
-                CONSTRUCTED_START,
-                Telegram.request(classic_apdu(3, 0, b""), da=0xF8, sa=0xE7, sd=0x24).encode(),
-            ),
-            _reply(
-                CONSTRUCTED_STOP,
-                Telegram.request(classic_apdu(3, 0, b""), da=0xF8, sa=0xE7, sd=0x24).encode(),
-            ),
-            _reply(
-                Telegram.request(
-                    __import__(
-                        "grundfos_ble.genibus.objects", fromlist=["set_request"]
-                    ).set_request(ObjectRef(90, 8), 333, 1, b"\x01")
-                ).encode(),
-                CONSTRUCTED_SET_ACK_FAILED,
-            ),
-        ]
-    )
-    pump = GrundfosPump(transport, allow_writes=True)
-    await pump.set_control_mode(ControlMode.CP_AUTOADAPT)
+    for profile in alpha2go.PROFILES:
+        transport = ReplayTransport([])
+        pump = GrundfosPump(transport, profile, allow_writes=True)
+        for command in (pump.start, pump.stop, pump.reset_alarm):
+            with pytest.raises(NotSupported, match="cannot be sent"):
+                await command()
+        assert transport.sent == []
+
+
+async def test_a_command_the_profile_offers_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("grundfos_ble.pump.WRITES_ENABLED", True)
+    ack = Telegram.request(classic_apdu(3, 0, b""), da=0xF8, sa=0xE7, sd=0x24).encode()
+    transport = ReplayTransport([_reply(CONSTRUCTED_START, ack), _reply(CONSTRUCTED_STOP, ack)])
+    commands = frozenset({alpha2go.Command.START, alpha2go.Command.STOP})
+    profile = replace(alpha2go.ALPHA2_GO, controls=Controls(commands=commands))
+    pump = GrundfosPump(transport, profile, allow_writes=True)
     await pump.start()
     await pump.stop()
-    with pytest.raises(ObjectError):
-        await pump.set_autonight(True)
-    assert transport.sent[0] == GO_SET_CONTROL_MODE_14
-    with pytest.raises(ValueError, match="no known object type"):
-        await pump.set_object(
-            ObjectSpec(key="x", ref=ObjectRef(1, 1), type=None, description=""), b""
-        )
+    assert transport.sent == [CONSTRUCTED_START, CONSTRUCTED_STOP]
+
+
+async def test_no_limits_are_known_for_a_mode_without_a_setpoint() -> None:
     with pytest.raises(NotSupported):
-        await pump.read_factory_limits(ControlMode.NONE)  # type: ignore[arg-type]
+        await GrundfosPump(ReplayTransport([])).read_factory_limits(ControlMode.NONE)
 
 
 async def test_every_optional_object_as_answered_by_the_real_pump() -> None:

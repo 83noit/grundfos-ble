@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -107,6 +108,33 @@ class ObjectSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class ModeControl:
+    """A control mode that can be selected, with its setpoint if it has one to write."""
+
+    setpoint: ObjectSpec | None = None
+    limits: ObjectSpec | None = None
+    """The object holding the setpoint's allowed range."""
+
+
+@dataclass(frozen=True, slots=True)
+class Controls:
+    """What may be written to a pump, and how. Empty by default: nothing may.
+
+    Pumps of one family take different writes for the same change, so each profile states its
+    own, from evidence for that pump.
+    """
+
+    modes: Mapping[int, ModeControl] = field(default_factory=dict)
+    """The control modes that may be written, by number."""
+    mode_with_setpoint: bool = False
+    """Request the mode ahead of every setpoint, even when the pump already runs it."""
+    flow_limiters: bool = False
+    autonight: bool = False
+    commands: frozenset[int] = frozenset()
+    """Class-3 commands that may be sent (start, stop…)."""
+
+
+@dataclass(frozen=True, slots=True)
 class Profile:
     """Everything the library knows about one pump family/type."""
 
@@ -114,6 +142,7 @@ class Profile:
     family: int
     type: int
     objects: dict[str, ObjectSpec]
+    controls: Controls = field(default_factory=Controls)
 
     def matches(self, family: int, type_: int) -> bool:
         """Return True when the advertised or read identity belongs to this profile."""

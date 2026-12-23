@@ -82,12 +82,12 @@ stored"), and `FF C0 00 00` is NaN.
 | 87/69 motor state | 256 v3 (v2 on older ALPHA HWR software, same layout), 41 B | grid V @0, DC-link V @4, A @8, W @12, W @16 (shaft?), rpm @20, NaN @24 @28, electronics °C @32 | measured (v2 answered); @16/@32 meaning unconfirmed |
 | 86/8 realised operation | 303, 7 B | source u8, operation mode u8, control mode u8, setpoint f32 (Pa / rpm / m³/s) | captured; answered on the ALPHA2 GO |
 | 86/6 local request, 86/10 control-mode request (RW) | 303 | same; SET 86/10 as `00 06 mode 7F FF FF FF` | captured |
-| 86/13,15,17,19,21,39 factory limits | 301, 28 B | default, min, max, resulting min, Kp, Ti, Td | captured |
-| 86/14,16,18,20,22,40 user setpoint (RW) | 302, 18 B | feedback id u16, setpoint f32, Kp, Ti, Td; write = read-modify-write | captured (20/22 unverified) |
+| 86/13,15,17,19,21,39 factory limits | 301, 28 B | default, min, max, resulting min, Kp, Ti, Td | captured; 13, 15, 17, 39 answered on the ALPHA2 GO |
+| 86/14,16,18,20,22,40 user setpoint (RW) | 302, 18 B | feedback id u16, setpoint f32, Kp, Ti, Td; write = read-modify-write | captured (20/22 unverified); 14, 16, 18, 40 answered on the ALPHA2 GO |
 | 86/350 panel setting | 868, 1 B | enum 0–20 | captured; answered on the ALPHA2 GO |
 | 86/351–359 panel presets | 869, 5 B | mode u8, setpoint f32 | captured |
 | 86/600, 86/601 flow limiters (RW) | 895, 18 B | id, enabled, limit m³/s, Kp, Ti, Td | captured; answered on the ALPHA2 GO |
-| 86/620, 86/621 limiter ranges | 897, 9 B | id, lower, upper (m³/s) | captured |
+| 86/620, 86/621 limiter ranges | 897 v1, 9 B | id, lower, upper (m³/s) | captured; answered on the ALPHA2 GO |
 | 90/8 AutoNight (RW) | 333, 1 B | bool | captured; answered on the ALPHA2 GO |
 | 90/4 PP curve | 286, 25 B | quadratic u8, foot point, ?, c0, c1, c2, foot point min | captured |
 | 93/180–184, 93/200 QH coefficients | 1114 / 563 | floats | captured |

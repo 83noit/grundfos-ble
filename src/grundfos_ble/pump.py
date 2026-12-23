@@ -30,6 +30,7 @@ from grundfos_ble.registry.alpha2go import (
 )
 from grundfos_ble.registry.base import ObjectSpec, Profile
 from grundfos_ble.transport import Transport
+from grundfos_ble.writes import PumpWriter, WriteResult
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,7 +44,9 @@ item", one data byte naming the item); that is a :class:`NackError`, handled as
 WRITES_ENABLED: Final = False
 """Whether this release lets :class:`GrundfosPump` write to a pump. It does not: writes are
 implemented from captured traffic and unit-tested against it, but have never been sent to a
-real pump. While this is False every write method raises :class:`NotSupported`.
+real pump. While this is False every write method raises :class:`NotSupported`. What each pump
+may be sent once it is True is in its profile's
+:class:`~grundfos_ble.registry.base.Controls`.
 
 A release that turns this on still writes only through a pump created with
 ``allow_writes=True``, so upgrading never starts writes on its own. The guard covers
@@ -213,6 +216,7 @@ class GrundfosPump:
         self._transport = transport
         self.profile = profile
         self._allow_writes = allow_writes
+        self._writer = PumpWriter(self)
 
     @property
     def allow_writes(self) -> bool:
@@ -267,20 +271,11 @@ class GrundfosPump:
                 raise NotSupported(f"{spec.key} ({spec.ref}): status {err.status}") from err
             raise
 
-    async def set_object(self, spec: ObjectSpec, data: bytes) -> None:
-        """SET one object and check the acknowledgement (disabled in this release)."""
-        self._refuse_writes()
-        if spec.type is None:
-            raise ValueError(f"{spec.key} has no known object type; cannot write it")
-        apdu = objects.set_request(spec.ref, spec.type, spec.version or 1, data)
-        reply = await self._request(apdu)
-        status = objects.parse_set_reply(reply.apdu, reply.raw)
-        if status != ObjectStatus.OK:
-            raise ObjectError(status, reply.raw)
-
     async def command(self, command_id: int) -> None:
         """Send a class-3 command and check it was accepted (disabled in this release)."""
         self._refuse_writes()
+        if command_id not in self.profile.controls.commands:
+            raise NotSupported(f"{self.profile.name}: command {command_id} cannot be sent")
         reply = await self._request(classic.command(command_id))
         classic.parse_command_reply(reply.apdu, reply.raw)
 
@@ -472,48 +467,53 @@ class GrundfosPump:
         if not self._allow_writes:
             raise NotSupported("writes are off for this pump; create it with allow_writes=True")
 
-    async def set_control_mode(self, mode: ControlMode) -> None:
-        """Change the control mode (disabled in this release).
+    async def set_control_mode(
+        self, mode: ControlMode, *, minimum: float | None = None, force: bool = False
+    ) -> WriteResult:
+        """Change the control mode and confirm it (disabled in this release).
 
-        Mirrors the Grundfos GO app: write 86/10 with operation mode "no command" and a
-        "keep stored setpoint" sentinel. Read :meth:`read_operation` back to confirm.
-        """
-        await self.set_object(self.spec("control_mode_request"), encode_control_mode_request(mode))
+        The pump then runs ``mode`` at the setpoint it has stored for it. ``minimum``, in wire
+        units, refuses the change when that stored setpoint is lower; a mode without a setpoint
+        (AUTOADAPT) is refused too when it is given. ``force`` sends the write even when the
+        pump already runs ``mode``.
 
-    async def set_setpoint(self, mode: ControlMode, value: float) -> UserSetpoint:
-        """Write ``mode``'s setpoint in wire units and read it back (disabled in this release).
-
-        Follows the app: checks the factory limits, writes 86/10 for the mode, then the mode's
-        user-setpoint object with only the setpoint replaced. The pump clamps silently, so the
-        returned read-back is the truth.
+        Raises :class:`WriteRefused` when nothing was sent and :class:`WriteFailed` otherwise.
         """
         self._refuse_writes()
-        limits = await self.read_factory_limits(mode)
-        # Compared in whole wire units: 8.5 m is 83334.0 Pa at 9804 Pa/m, the PP maximum.
-        if (
-            limits.min is not None
-            and limits.max is not None
-            and not round(limits.min) <= round(value) <= round(limits.max)
-        ):
-            raise ValueError(f"setpoint {value} outside factory range {limits.min}..{limits.max}")
-        current = await self.read_user_setpoint(mode)
-        await self.set_control_mode(mode)
-        spec = self._spec_for_mode(alpha2go.USER_SETPOINTS, mode)
-        await self.set_object(spec, encode_user_setpoint(current, value))
-        return await self.read_user_setpoint(mode)
+        return await self._writer.set_control_mode(mode, minimum=minimum, force=force)
+
+    async def set_setpoint(
+        self, mode: ControlMode, value: float, *, force: bool = False
+    ) -> WriteResult:
+        """Write ``mode``'s setpoint, in wire units, and confirm it (disabled in this release).
+
+        This also selects ``mode`` if the pump runs another one; the pump then runs at the
+        mode's old setpoint for the moment between the two writes. ``value`` must be inside the
+        range the pump reports. ``force`` sends the write even when nothing would change.
+
+        Raises :class:`WriteRefused` when nothing was sent and :class:`WriteFailed` otherwise,
+        whose ``outcome`` tells a changed mode with an unchanged setpoint (PARTIAL).
+        """
+        self._refuse_writes()
+        return await self._writer.set_setpoint(mode, value, force=force)
 
     async def set_flow_limiter(
-        self, *, maximum: bool, enabled: bool, limit_m3h: float | None
-    ) -> None:
-        """Switch a flow limiter and optionally set its limit (disabled in this release)."""
-        self._refuse_writes()
-        spec = self.spec("max_flow_limiter" if maximum else "min_flow_limiter")
-        current = await self.get_object(spec)
-        await self.set_object(spec, encode_flow_limiter(current.data, enabled, limit_m3h))
+        self, *, maximum: bool, enabled: bool, limit_m3h: float | None = None
+    ) -> WriteResult:
+        """Switch a flow limiter and optionally set its limit (disabled in this release).
 
-    async def set_autonight(self, enabled: bool) -> None:
-        """Switch AutoNight (disabled in this release)."""
-        await self.set_object(self.spec("autonight"), bytes((int(enabled),)))
+        The limit that will apply, new or stored, must be inside the pump's range for that
+        limiter and must not cross the other limiter when that one is on.
+        """
+        self._refuse_writes()
+        return await self._writer.set_flow_limiter(
+            maximum=maximum, enabled=enabled, limit_m3h=limit_m3h
+        )
+
+    async def set_autonight(self, enabled: bool) -> WriteResult:
+        """Switch AutoNight and confirm it (disabled in this release)."""
+        self._refuse_writes()
+        return await self._writer.set_autonight(enabled)
 
     async def start(self) -> None:
         """Class-3 START (disabled in this release)."""
@@ -531,7 +531,7 @@ class GrundfosPump:
         await self.command(Command.RESET_ALARM)
 
 
-# --- Decoders and encoders (pure functions, unit-tested against recorded frames) ----------------
+# --- Decoders (pure functions, unit-tested against recorded frames) ----------------
 
 
 def _electronics_temperature(motor: bytes, value: float | int | bool | None) -> float | None:
@@ -721,28 +721,3 @@ def decode_statistics(data: bytes) -> Statistics:
 
 def _i(value: float | int | bool | None) -> int | None:
     return None if value is None else int(value)
-
-
-def encode_control_mode_request(mode: ControlMode) -> bytes:
-    """Build the data of a type-303 SET that changes only the control mode (GO-app style)."""
-    return bytes((0, alpha2go.OperationMode.NO_COMMAND, int(mode))) + objects.NOT_AVAILABLE
-
-
-def encode_user_setpoint(current: UserSetpoint, setpoint: float) -> bytes:
-    """Build the data of a type-302 SET: ``current`` with only the setpoint replaced."""
-    return (
-        current.feedback_id.to_bytes(2, "big")
-        + objects.encode_f32(setpoint)
-        + objects.encode_f32(current.kp)
-        + objects.encode_f32(current.ti)
-        + objects.encode_f32(current.td)
-    )
-
-
-def encode_flow_limiter(current: bytes, enabled: bool, limit_m3h: float | None) -> bytes:
-    """Build the data of a type-895 SET: ``current`` with the flag and, optionally, the limit."""
-    data = bytearray(current[:18].ljust(18, b"\x00"))
-    data[1] = int(enabled)
-    if limit_m3h is not None:
-        data[2:6] = objects.encode_f32(limit_m3h / SECONDS_PER_HOUR)
-    return bytes(data)

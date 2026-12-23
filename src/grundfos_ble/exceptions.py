@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from grundfos_ble.pump import OperationState
+    from grundfos_ble.writes import WriteOutcome
 
 
 class GrundfosError(Exception):
@@ -91,6 +95,31 @@ def _rebuild_object_version_error(
 
 class NotSupported(GrundfosError):
     """The pump does not expose this data item or command, or this release does not support it."""
+
+
+class WriteRefused(GrundfosError):
+    """This library refused a write before sending anything.
+
+    The value is outside the pump's range, a limit or object could not be read as expected, or
+    the pump is in a state where the write could do something else (stopped, or under another
+    control source).
+    """
+
+
+class WriteFailed(GrundfosError):
+    """A write was sent and did not end as asked, or could not be confirmed.
+
+    ``outcome`` says which: REJECTED (nothing changed), PARTIAL (the control mode changed, the
+    setpoint did not) or UNKNOWN (read the pump before trying again). ``operation`` is the last
+    state read from the pump, when there is one.
+    """
+
+    def __init__(
+        self, outcome: WriteOutcome, message: str, operation: OperationState | None = None
+    ) -> None:
+        super().__init__(message)
+        self.outcome = outcome
+        self.operation = operation
 
 
 class GrundfosConnectionError(GrundfosError):

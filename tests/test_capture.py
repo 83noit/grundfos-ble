@@ -11,12 +11,14 @@ from grundfos_ble.pump import (
     decode_flow_limiter,
     decode_operation,
     decode_user_setpoint,
+)
+from grundfos_ble.registry import alpha2go
+from grundfos_ble.registry.alpha2go import ControlMode
+from grundfos_ble.writes import (
     encode_control_mode_request,
     encode_flow_limiter,
     encode_user_setpoint,
 )
-from grundfos_ble.registry import alpha2go
-from grundfos_ble.registry.alpha2go import ControlMode
 
 from .go_app_capture import (
     GO_APP_IDENTITY_REQUEST,
@@ -75,7 +77,7 @@ def test_setpoint_writes_round_trip(ref: str, frame: str) -> None:
     data = Telegram.decode(bytes.fromhex(frame)).apdu.data[9:]
     current = decode_user_setpoint(data)
     assert current.setpoint is not None
-    assert encode_user_setpoint(current, current.setpoint) == data
+    assert encode_user_setpoint(data, current.setpoint) == data
 
 
 @pytest.mark.parametrize(

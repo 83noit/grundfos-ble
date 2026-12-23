@@ -7,6 +7,39 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
+Writes are still off in this release: every write method raises `NotSupported`. What changed is
+how they will work, tested against a simulated pump only.
+
+### Added
+
+- `Profile.controls`: what may be written to each pump, and how. Anything a profile doesn't offer
+  is refused. The ALPHA HWR offers nothing yet, and no pump offers start, stop or alarm reset.
+- `WriteResult` and `WriteOutcome`, returned by the write methods, and the exceptions
+  `WriteRefused` (nothing was sent) and `WriteFailed` (sent, but refused, half applied or
+  unconfirmed).
+- `set_control_mode(..., minimum=...)` refuses a mode whose stored setpoint is lower.
+- A recording of an ALPHA2 GO XX-75's setpoints, their limits and the flow limiter ranges.
+
+### Changed
+
+- Writes are confirmed by reading the pump back, sent once and never repeated, and refused while
+  the pump is stopped or under another control source.
+- Setpoints and flow limits are patched into the bytes the pump sent, so its controller gains come
+  back untouched. The encoders moved to `grundfos_ble.writes` and take those bytes.
+
+### Removed
+
+- `GrundfosPump.set_object()`, which could have written any bytes to any object, and
+  `MODES_SEEN_ON_ALPHA2_GO`, replaced by the profile's controls.
+
+### Fixed
+
+- The setpoint range check compared whole units, so for constant flow (in m³/s) it let every
+  realistic value through, zero and negative ones included. It was never reachable, as writes are
+  off.
+- A setpoint is refused when the pump's limits aren't available, and a flow limit is checked
+  against the pump's range.
+
 ## [0.7.0] - 2026-12-22
 
 Everything in 0.7.0b1 and 0.7.0b2 below. The ALPHA3 support is confirmed in Home Assistant by

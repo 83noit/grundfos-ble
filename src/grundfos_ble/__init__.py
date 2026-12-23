@@ -3,7 +3,8 @@
 Layers, bottom up: :mod:`grundfos_ble.genibus` (framing, transport-agnostic),
 :mod:`grundfos_ble.advertisement` (the 0xFE5D advert), :mod:`grundfos_ble.registry`
 (what each pump family exposes, with provenance), :mod:`grundfos_ble.transport` (bleak),
-:mod:`grundfos_ble.pump` (typed reads; writes are disabled in this release).
+:mod:`grundfos_ble.pump` (typed reads), :mod:`grundfos_ble.writes` (checked writes, disabled in
+this release).
 """
 
 from grundfos_ble.advertisement import (
@@ -29,6 +30,8 @@ from grundfos_ble.exceptions import (
     ProtocolError,
     RequestTimeout,
     UnexpectedReply,
+    WriteFailed,
+    WriteRefused,
 )
 from grundfos_ble.pump import (
     WRITES_ENABLED,
@@ -61,6 +64,7 @@ from grundfos_ble.registry.alpha2go import (
     setpoint_wire,
 )
 from grundfos_ble.transport import BleTransport, Transport
+from grundfos_ble.writes import WriteOutcome, WriteResult
 
 __version__ = "0.7.0"
 
@@ -107,6 +111,10 @@ __all__ = [
     "Transport",
     "UnexpectedReply",
     "UserSetpoint",
+    "WriteFailed",
+    "WriteOutcome",
+    "WriteRefused",
+    "WriteResult",
     "__version__",
     "error_code_name",
     "parse_advertisement",

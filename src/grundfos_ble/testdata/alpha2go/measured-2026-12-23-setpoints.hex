@@ -1,0 +1,60 @@
+# Recorded from an ALPHA2 GO XX-75 on 2026-12-23 with the grundfos-ble 0.7.0 command line (`get`).
+# One whole frame per '<' line; the request lines are rebuilt from the object references. State:
+# constant curve at 3000.2 rpm, both flow limiters off. The setpoints, their limits and the flow
+# limiters: what a write reads first.
+
+# operation 86/8
+> 27 07 e7 f8 0a 03 56 00 08 24 94
+< 24 12 f8 e7 0a 0e 00 01 2f 01 00 00 07 01 00 02 45 3b 83 33 28 94
+
+# control_mode_request 86/10
+> 27 07 e7 f8 0a 03 56 00 0a 04 d6
+< 24 12 f8 e7 0a 0e 00 01 2f 01 00 00 07 00 06 02 7f ff ff ff f6 95
+
+# factory_constant_curve 86/13
+> 27 07 e7 f8 0a 03 56 00 0d 74 31
+< 24 27 f8 e7 0a 23 00 01 2d 01 00 00 1c 45 3b 80 00 44 ce 40 00 45 b6 68 00 c5 b6 68 00 3f 80 00 00 3f 80 00 00 3f 80 00 00 7c 9b
+
+# setpoint_constant_curve 86/14
+> 27 07 e7 f8 0a 03 56 00 0e 44 52
+< 24 1d f8 e7 0a 19 00 01 2e 01 00 00 12 00 ff 45 3b 83 33 3f 80 00 00 3f 80 00 00 3f 80 00 00 1a cd
+
+# factory_constant_pressure 86/15
+> 27 07 e7 f8 0a 03 56 00 0f 54 73
+< 24 27 f8 e7 0a 23 00 01 2d 01 00 00 1c 47 19 30 00 46 19 30 00 47 86 0a 00 46 19 30 00 3d cc cc cd 3f 73 33 33 3f 80 00 00 2a c5
+
+# setpoint_constant_pressure 86/16
+> 27 07 e7 f8 0a 03 56 00 10 b7 ad
+< 24 1d f8 e7 0a 19 00 01 2e 01 00 00 12 00 04 47 65 c8 00 3f 19 99 9a 3f 99 99 9a 00 00 00 00 a3 9e
+
+# factory_proportional_pressure 86/17
+> 27 07 e7 f8 0a 03 56 00 11 a7 8c
+< 24 27 f8 e7 0a 23 00 01 2d 01 00 00 1c 47 19 30 00 46 65 c8 00 47 86 0a 00 46 19 30 00 3d cc cc cd 3f 73 33 33 3f 80 00 00 c1 36
+
+# setpoint_proportional_pressure 86/18
+> 27 07 e7 f8 0a 03 56 00 12 97 ef
+< 24 1d f8 e7 0a 19 00 01 2e 01 00 00 12 00 04 47 65 c8 00 3f 00 00 00 41 00 00 00 00 00 00 00 a5 2d
+
+# factory_constant_flow 86/39
+> 27 07 e7 f8 0a 03 56 00 27 f1 19
+< 24 27 f8 e7 0a 23 00 01 2d 01 00 00 1c 3a 11 a2 b4 38 91 a2 b4 3a 7e dc bb 38 91 a2 b4 4b 18 96 80 3f 73 33 33 3f 80 00 00 46 3e
+
+# setpoint_constant_flow 86/40
+> 27 07 e7 f8 0a 03 56 00 28 00 f6
+< 24 1d f8 e7 0a 19 00 01 2e 01 00 00 12 00 06 3a 3d 53 83 3f 19 99 9a 3f cc cc cd 3e cc cc cd c8 23
+
+# max_flow_limiter 86/600
+> 27 07 e7 f8 0a 03 56 02 58 18 03
+< 24 1d f8 e7 0a 19 00 03 7f 01 00 00 12 01 00 3a 11 a5 af 3f 00 00 00 40 00 00 00 00 00 00 00 9b c1
+
+# min_flow_limiter 86/601
+> 27 07 e7 f8 0a 03 56 02 59 08 22
+< 24 1d f8 e7 0a 19 00 03 7f 01 00 00 12 02 00 39 91 a5 af 3f 00 00 00 40 00 00 00 00 00 00 00 27 ec
+
+# max_flow_limiter_range 86/620
+> 27 07 e7 f8 0a 03 56 02 6c 6e d4
+< 24 14 f8 e7 0a 10 00 03 81 01 00 00 09 01 39 da 74 0e 3a 7e dc bb 44 1a
+
+# min_flow_limiter_range 86/621
+> 27 07 e7 f8 0a 03 56 02 6d 7e f5
+< 24 14 f8 e7 0a 10 00 03 81 01 00 00 09 02 38 91 a2 b4 39 da 74 0e 60 a2
