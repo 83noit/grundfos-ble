@@ -31,7 +31,7 @@ from grundfos_ble.registry.alpha2go import (
     ALPHA_HWR as ALPHA_HWR_OFF,
 )
 from grundfos_ble.registry.base import Controls, Verified
-from grundfos_ble.testing import FIXTURES, load_fixture
+from grundfos_ble.testing import FIXTURES, SimulatedPump, load_fixture
 from grundfos_ble.writes import (
     WriteOutcome,
     WritePermissions,
@@ -40,7 +40,6 @@ from grundfos_ble.writes import (
 )
 
 from .conftest import GO_SET_AUTONIGHT_ON, GO_SET_CP_SETPOINT_2_5M
-from .simulated_pump import SimulatedPump
 
 CP, PP = ControlMode.CONSTANT_PRESSURE, ControlMode.PROPORTIONAL_PRESSURE
 CC, CF = ControlMode.CONSTANT_CURVE, ControlMode.CONSTANT_FLOW
@@ -69,10 +68,7 @@ def writes_on(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def sim() -> SimulatedPump:
     """Constant curve at 3000.2 rpm, limiters off, as recorded."""
-    return SimulatedPump.from_exchanges(
-        load_fixture(FIXTURES / "measured-2026-11-09-full.hex"),
-        load_fixture(FIXTURES / "measured-2026-12-23-setpoints.hex"),
-    )
+    return SimulatedPump.alpha2go()
 
 
 @pytest.fixture

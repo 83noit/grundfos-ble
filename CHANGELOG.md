@@ -13,6 +13,8 @@ ALPHA2 GO passed the whole write test. The ALPHA3 and ALPHA HWR stay read-only u
 
 ### Added
 
+- `grundfos_ble.testing.SimulatedPump`, a pump that keeps state and can refuse, clamp, lag or lose a
+  reply, so that projects using this library can test their writes without a real pump.
 - `Profile.controls`: what may be written to each pump, and how. Anything a profile doesn't offer
   is refused. No pump offers alarm reset.
 - `WriteResult` and `WriteOutcome`, returned by the write methods, and the exceptions

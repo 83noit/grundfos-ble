@@ -21,10 +21,8 @@ from grundfos_ble.genibus.objects import encode_f32, read_f32
 from grundfos_ble.pump import Faults, GrundfosPump
 from grundfos_ble.registry import alpha2go
 from grundfos_ble.registry.base import Controls
-from grundfos_ble.testing import FIXTURES, load_fixture
+from grundfos_ble.testing import FIXTURES, SimulatedPump, load_fixture
 from grundfos_ble.write_test import CONSENT, Snapshot, restore, run_write_test, save, saved_settings
-
-from .simulated_pump import SimulatedPump
 
 ADDRESS = "AA:BB:CC:DD:EE:FF"
 WATCHED = ("86/8", "86/14", "86/16", "86/18", "86/40", "86/600", "86/601", "90/8")
@@ -47,10 +45,7 @@ def quick_motor(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def sim() -> SimulatedPump:
-    return SimulatedPump.from_exchanges(
-        load_fixture(FIXTURES / "measured-2026-11-09-full.hex"),
-        load_fixture(FIXTURES / "measured-2026-12-23-setpoints.hex"),
-    )
+    return SimulatedPump.alpha2go()
 
 
 def alpha3() -> SimulatedPump:
