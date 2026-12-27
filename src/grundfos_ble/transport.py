@@ -179,7 +179,12 @@ class BleTransport:
         self._link = BondedLink(
             device,
             notify_uuid=GENI_CHARACTERISTIC_UUID,
-            assembler=FrameAssembler(replies_only=True, max_length=MAX_REPLY_LENGTH),
+            # No limit on the gap between pieces: a proxy can spread one reply over seconds, and the
+            # request's deadline ends the wait. ble-bond resets the assembler before every
+            # request, and a frame needs a good CRC, so leftovers can't become part of a reply.
+            assembler=FrameAssembler(
+                chunk_timeout=None, replies_only=True, max_length=MAX_REPLY_LENGTH
+            ),
             policy=POLICY,
             name=name,
             max_attempts=max_attempts,

@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from functools import partial
 from typing import Any
 from unittest.mock import patch
 
@@ -33,7 +34,7 @@ from grundfos_ble.exceptions import (
 )
 from grundfos_ble.genibus.apdu import Apdu
 from grundfos_ble.genibus.objects import ObjectRef, get_request
-from grundfos_ble.genibus.telegram import SD_ERROR, Telegram
+from grundfos_ble.genibus.telegram import SD_ERROR, FrameAssembler, Telegram
 from grundfos_ble.testing import Exchange
 from grundfos_ble.transport import POLICY, BleTransport
 
@@ -179,6 +180,65 @@ async def test_a_long_false_start_does_not_swallow_the_reply(
     client.notify(bytes.fromhex("24 40 f8 e7 0a"))
     client.notify(measured_2026_11_09[0].reply)
     assert (await task).raw == measured_2026_11_09[0].reply
+
+
+async def test_a_reply_in_slow_pieces_is_taken(
+    client: FakeClient, measured_2026_11_09: list[Exchange]
+) -> None:
+    """Some proxies leave more than half a second between the pieces of one reply."""
+    client.auto_reply = False
+    now = [0.0]
+    assembler = partial(FrameAssembler, clock=lambda: now[0])
+    with patch.object(transport_module, "FrameAssembler", assembler):
+        transport = BleTransport(_device(), request_timeout=1)
+    await transport.connect()
+    reply = measured_2026_11_09[0].reply
+    task = await _pending(transport, PROCESS_VALUES)
+    for start in range(0, len(reply), 20):
+        client.notify(reply[start : start + 20])
+        now[0] += 0.65
+    assert (await task).raw == reply
+
+
+async def test_a_reply_that_never_completes_ends_at_the_deadline(
+    client: FakeClient, measured_2026_11_09: list[Exchange]
+) -> None:
+    client.auto_reply = False
+    transport = BleTransport(_device(), request_timeout=0.02)
+    await transport.connect()
+    task = await _pending(transport, PROCESS_VALUES)
+    client.notify(measured_2026_11_09[0].reply[:20])
+    with pytest.raises(RequestTimeout, match=r"1 piece\(s\) received"):
+        await task
+    assert not transport.is_connected
+
+
+@pytest.mark.parametrize("arrives", ["before", "after"])
+@pytest.mark.parametrize("part", [slice(0, 20), slice(20, 40), slice(20, None)])
+async def test_leftovers_of_an_old_reply_never_join_the_next_one(
+    client: FakeClient, measured_2026_11_09: list[Exchange], arrives: str, part: slice
+) -> None:
+    """Part of an old motor state, from before or just after the next request was sent."""
+    client.auto_reply = False
+    process, motor = measured_2026_11_09[0].reply, measured_2026_11_09[1].reply
+    # The same object with other values: only the CRC tells its pieces from the new ones.
+    old = Telegram.decode(motor)
+    data = bytearray(old.apdu.data)
+    data[-1] ^= 0x55
+    data[10] ^= 0x55
+    leftover = Telegram(old.sd, old.da, old.sa, (Apdu(10, 0, bytes(data)),)).encode()[part]
+    transport = BleTransport(_device(), request_timeout=1)
+    await transport.connect()
+    task = await _pending(transport, PROCESS_VALUES)
+    client.notify(process)
+    await task
+    if arrives == "before":
+        client.notify(leftover)
+    task = await _pending(transport, PROCESS_VALUES)
+    if arrives == "after":
+        client.notify(leftover)
+    client.notify(motor)
+    assert (await task).raw == motor
 
 
 async def test_an_error_reply_is_a_protocol_error(client: FakeClient) -> None:

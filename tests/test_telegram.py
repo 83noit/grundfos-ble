@@ -131,3 +131,12 @@ def test_invalid_class_byte_is_a_protocol_error() -> None:
     frame = bytes((0x24,)) + body + crc16(body).to_bytes(2, "big")
     with pytest.raises(ProtocolError, match="class byte"):
         Telegram.decode(frame)
+
+
+def test_without_a_chunk_timeout_a_partial_frame_waits_for_its_rest() -> None:
+    now = [0.0]
+    assembler = FrameAssembler(chunk_timeout=None, clock=lambda: now[0])
+    assert assembler.feed(REQ_MOTOR_STATE[:5]) == []
+    now[0] = 60.0
+    assert assembler.feed(REQ_MOTOR_STATE[5:]) == [REQ_MOTOR_STATE]
+    assert assembler.discarded_partials == 0

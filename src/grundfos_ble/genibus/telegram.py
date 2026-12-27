@@ -160,8 +160,9 @@ class FrameAssembler:
 
     Feed every notification payload to :meth:`feed`; it returns the complete frames
     (as raw bytes) that the piece completed. A piece arriving more than ``chunk_timeout``
-    seconds after the previous one discards any partial frame, and bytes that cannot start a
-    frame are dropped one at a time. With ``replies_only`` a frame must look like a reply from
+    seconds after the previous one discards any partial frame (None: never, for a caller that
+    resets the assembler before every request), and bytes that cannot start a frame are dropped
+    one at a time. With ``replies_only`` a frame must look like a reply from
     the pump, be no longer than ``max_length`` and carry a good CRC, otherwise scanning resumes
     one byte further on. While such a candidate is still incomplete, a complete frame with a
     good CRC that starts later in the buffer wins, so a false start with a long LEN cannot
@@ -171,7 +172,7 @@ class FrameAssembler:
     def __init__(
         self,
         *,
-        chunk_timeout: float = 0.5,
+        chunk_timeout: float | None = 0.5,
         clock: Callable[[], float] = time.monotonic,
         replies_only: bool = False,
         max_length: int = MAX_FRAME_LENGTH,
@@ -195,6 +196,7 @@ class FrameAssembler:
         now = self._clock()
         if (
             self._buffer
+            and self._chunk_timeout is not None
             and self._last_piece_at is not None
             and now - self._last_piece_at > self._chunk_timeout
         ):

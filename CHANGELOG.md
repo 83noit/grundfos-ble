@@ -7,6 +7,11 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
+### Fixed
+
+- A reply whose pieces arrive more than half a second apart, as some Bluetooth proxies deliver them,
+  is no longer thrown away. It has until the request's deadline to complete.
+
 ## [0.8.0b2] - 2026-12-23
 
 Beta. Gives programs that control a pump, such as the Home Assistant integration, what they need to
