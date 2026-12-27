@@ -241,6 +241,65 @@ async def test_leftovers_of_an_old_reply_never_join_the_next_one(
     assert (await task).raw == motor
 
 
+async def test_a_link_lost_while_subscribing_is_connection_lost(client: FakeClient) -> None:
+    """The link was up, so a fresh one may do better: callers retry on ConnectionLost."""
+    told: list[bool] = []
+
+    async def start_notify(*_args: Any) -> None:
+        client.drop()
+        raise BleakError("Not connected")
+
+    with patch.object(client, "start_notify", start_notify):
+        transport = BleTransport(_device(), disconnected_callback=lambda: told.append(True))
+        with pytest.raises(ConnectionLost, match="Not connected") as caught:
+            await transport.connect()
+    assert caught.value.__cause__ is not None
+    assert not transport.is_connected
+    assert told == [True]
+    client.is_connected = True
+    await transport.connect()  # the same transport can connect again
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Not connected",
+        "Bluetooth GATT Error address=AA:BB:CC:DD:EE:FF handle=21 error=133 description=Error",
+    ],
+)
+async def test_a_lost_link_reported_by_the_error_alone_is_connection_lost(
+    client: FakeClient, text: str
+) -> None:
+    """A proxy's error can arrive before its report that the link is down."""
+
+    async def start_notify(*_args: Any) -> None:
+        raise BleakError(text)
+
+    with (
+        patch.object(client, "start_notify", start_notify),
+        pytest.raises(ConnectionLost, match=text[:13]),
+    ):
+        await BleTransport(_device()).connect()
+
+
+async def test_a_refused_subscription_on_a_standing_link_is_not_connection_lost(
+    client: FakeClient,
+) -> None:
+    async def start_notify(*_args: Any) -> None:
+        raise BleakError("refused")
+
+    transport = BleTransport(_device())
+    await transport.connect()
+    client.drop()  # an earlier link's end says nothing about this one
+    client.is_connected = True
+    with (
+        patch.object(client, "start_notify", start_notify),
+        pytest.raises(GrundfosConnectionError) as caught,
+    ):
+        await transport.connect()
+    assert type(caught.value) is GrundfosConnectionError
+
+
 async def test_an_error_reply_is_a_protocol_error(client: FakeClient) -> None:
     error = Telegram(SD_ERROR, 0xF8, 0xE7, (Apdu(10, 0, b"\x00"),)).encode()
     client.replies = {PROCESS_VALUES.encode(): error}

@@ -21,6 +21,7 @@ window was missed.
 
 from __future__ import annotations
 
+import re
 from collections import deque
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Final, Protocol, Self
@@ -102,6 +103,11 @@ POLICY: Final = LinkPolicy(
 from)."""
 
 
+_LINK_GONE: Final = re.compile(r"\bnot connected\b|\berror=133\b", re.IGNORECASE)
+"""How a proxy words a request on a link that is gone. 133 is ESP-IDF's GATT_ERROR, what is left
+of a link that dropped; the proxy can report it before it reports the disconnection."""
+
+
 class Transport(Protocol):
     """What :class:`~grundfos_ble.pump.GrundfosPump` needs from a transport."""
 
@@ -176,6 +182,8 @@ class BleTransport:
         device_callback: Callable[[], BLEDevice | None] | None = None,
         pairing: bool = False,
     ) -> None:
+        self._on_disconnect = disconnected_callback
+        self._dropped = False
         self._link = BondedLink(
             device,
             notify_uuid=GENI_CHARACTERISTIC_UUID,
@@ -190,7 +198,7 @@ class BleTransport:
             max_attempts=max_attempts,
             connect_timeout=connect_timeout,
             request_timeout=request_timeout,
-            disconnected_callback=disconnected_callback,
+            disconnected_callback=self._disconnected,
             device_callback=device_callback,
             expect_new_bond=pairing,
         )
@@ -236,10 +244,31 @@ class BleTransport:
         """
         return self._link.last_source
 
+    def _disconnected(self) -> None:
+        self._dropped = True
+        if self._on_disconnect is not None:
+            self._on_disconnect()
+
     async def connect(self) -> None:
-        """Connect through the device's path, pair (encrypt) and subscribe to replies."""
+        """Connect through the device's path, pair (encrypt) and subscribe to replies.
+
+        A link that comes up and is lost before the subscription stands raises
+        :class:`~grundfos_ble.exceptions.ConnectionLost`: unlike a pump that can't be reached, it
+        is worth trying again at once.
+        """
+        self._dropped = False
         with _translated():
-            await self._link.connect()
+            try:
+                await self._link.connect()
+            except ble_bond.LinkError as err:
+                # ble-bond 1.2 raises a plain LinkError here, but reports the drop of a link that
+                # was up, and only that, to the callback. A proxy's error can come before that
+                # report, and then only its text tells.
+                if type(err) is ble_bond.LinkError and (
+                    self._dropped or (err.error_code is None and _LINK_GONE.search(str(err)))
+                ):
+                    raise ble_bond.ConnectionLost(str(err), err.error_code) from err
+                raise
 
     async def disconnect(self) -> None:
         """Unsubscribe and drop the link; safe to call when not connected."""

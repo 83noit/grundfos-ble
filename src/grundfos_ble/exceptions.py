@@ -229,7 +229,7 @@ class PairingRequired(GrundfosConnectionError):
 
 
 class ConnectionLost(GrundfosConnectionError):
-    """The pump dropped the connection while a request was in flight."""
+    """The link dropped while subscribing or while a request was in flight, or was not up."""
 
 
 class RequestTimeout(GrundfosConnectionError):

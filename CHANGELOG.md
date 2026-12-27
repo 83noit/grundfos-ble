@@ -11,6 +11,8 @@ the API or change defaults; a patch release only fixes bugs.
 
 - A reply whose pieces arrive more than half a second apart, as some Bluetooth proxies deliver them,
   is no longer thrown away. It has until the request's deadline to complete.
+- A link that drops while `BleTransport.connect()` subscribes to replies raises `ConnectionLost`, no
+  longer a plain `GrundfosConnectionError`, so callers can tell it from a pump they can't reach.
 
 ## [0.8.0b2] - 2026-12-23
 
