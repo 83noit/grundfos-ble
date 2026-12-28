@@ -299,7 +299,7 @@ wheels = [
 
 [[package]]
 name = "grundfos-ble"
-version = "0.8.0b3"
+version = "0.8.0"
 source = { editable = "." }
 dependencies = [
     { name = "ble-bond" },
