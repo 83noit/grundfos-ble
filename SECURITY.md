@@ -14,7 +14,7 @@ This library talks to a heating pump over Bluetooth, so on top of the usual kind
 bug, these count too:
 
 - anything that makes the library write to a pump when you didn't ask it to, or gets around
-  `allow_writes`
+  `WritePermissions`
 - anything that leaks Bluetooth bond keys, or lets another device take over a pairing
 - a dependency problem that makes an installed release run code it shouldn't
 

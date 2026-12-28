@@ -54,8 +54,9 @@ Use it at your own risk.
 - Records a session for a support request or a test fixture (`grundfos_ble.capture`): the
   identity, every object it knows and the probe, with every frame, leaving out the serial
   number, production code and the pump's name by default.
-- **Doesn't write yet.** The write methods (control mode, setpoint, limiters, AutoNight,
-  start/stop, alarm reset) raise `NotSupported`. See Known limitations below.
+- Changes an ALPHA2 GO's control mode, setpoints, flow limiters and AutoNight, and starts and stops
+  it, if you allow it. On the other pumps the write methods raise `NotSupported`. See Known
+  limitations below.
 
 ## Install
 
