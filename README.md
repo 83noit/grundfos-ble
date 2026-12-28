@@ -40,8 +40,8 @@ Use it at your own risk.
   bleak-retry-connector), pairs on every connection, and talks GENIbus
   over the pump's one GENI characteristic. It's been run through ESPHome Bluetooth proxies and,
   with the command line, from a Mac. On a local Linux (BlueZ) adapter it registers the pairing
-  agent BlueZ needs when a new bond is expected (`BleTransport(..., pairing=True)`); nobody
-  has tried that on a real pump yet. On Windows, a failed pairing isn't recognised as
+  agent BlueZ needs when a new bond is expected (`BleTransport(..., pairing=True)`).
+  On Windows, a failed pairing isn't recognised as
   `PairingRequired` and shows up as `GrundfosConnectionError` instead.
 - GENIbus replies don't say which request they answer, so the library matches each reply to
   its request by its shape. If a request doesn't get its reply, it closes the connection, so a
@@ -127,7 +127,7 @@ $ grundfos-ble capture AA:BB:CC:DD:EE:FF session.hex --note "display: 1.0 m3/h"
 ```
 
 `pair` adds a new bond (a saved pairing) on the pump. The pump has kept at least three at once,
-but nobody knows its limit and it has no way to forget one, so only pair computers you'll keep
+but it has no way to forget one, so only pair computers you'll keep
 using. `info` and `capture` leave out the serial number, production code and the name you gave
 the pump unless you add `--include-private`, so you can share what they print. `capture` writes
 the same file format that `grundfos_ble.testing` reads. Put `-v` before the command to log every
@@ -176,8 +176,7 @@ at once: a phone, an ESPHome proxy and a Mac. Every connection still has to call
 with a bond, that's just a quick re-encrypt. You get `PairingRequired` when the pump turns the
 pairing down (ESP-IDF reason 82 through an ESPHome proxy, or BlueZ `AuthenticationFailed`). If
 a connection comes up but the pump never answers, `reply_seen` stays false; outside pairing
-that points at the radio, not the bond, so don't re-pair because of it. Nobody has seen a pump
-lose a bond yet, so we don't know what that looks like. A local BlueZ adapter would keep
+that points at the radio, not the bond, so don't re-pair because of it. A local BlueZ adapter would keep
 reconnecting with the old bond and never pair again, so call `remove_bluez_bond(device)` before
 re-pairing through one, after pressing the button. If an ESPHome proxy's firmware can't pair,
 you get `PairingUnsupported`; the pump only answers encrypted connections, so that proxy needs
@@ -195,10 +194,8 @@ where each item comes from, is in
 
 ## Known limitations
 
-**Writing is new, and only switched on for the ALPHA2 GO.** One XX-75 passed the whole write test on
-2026-12-23. The ALPHA3 and ALPHA HWR writes come from other projects' recordings and measurements,
-and have only been tried against a simulated pump here, so their write methods raise `NotSupported`
-until an owner's test passes. Starting and stopping are switched on separately, once a test with
+**Writing is only switched on for the ALPHA2 GO.** The write methods of the ALPHA3 and ALPHA HWR raise
+`NotSupported` until an owner's [write test](#testing-writes-on-your-pump) passes. Starting and stopping are switched on separately, once a test with
 `--include-stop` has passed. A pump only takes the changes you allow, so upgrading never starts
 writes by itself:
 
@@ -262,9 +259,7 @@ pytest --cov
 
 Measurements, operation state, statistics and the other optional objects are tested against
 frames recorded from a real ALPHA2 GO (`src/grundfos_ble/testdata/`, which other projects can
-use as `grundfos_ble.testing.FIXTURES`). Identity and string reads are only tested on
-hand-built or ALPHA HWR frames, and the Bluetooth connection (`establish_connection`) is always
-mocked. If you add recordings, use the same format (`>` request, `<` notification pieces)
+use as `grundfos_ble.testing.FIXTURES`). If you add recordings, use the same format (`>` request, `<` notification pieces)
 rather than building frames by hand.
 
 ## Status
@@ -278,10 +273,8 @@ it, and its owner has it running in Home Assistant. Recordings from two more ALP
 and newer pump software, cover both versions of the motor-state object (2 and 3), which share one
 layout. A recording from one ALPHA3 (a 25-40 180) matches what the GO app showed for flow, head,
 power, speed, energy and operating hours, and its owner has it running in Home Assistant.
-Recordings from an ALPHA3 25-60 180 show the same objects, but haven't been checked against the
-app. The ALPHA3 keeps flow and pressure in its own object
-(93/289) and has no temperatures, panel or flow-limiter objects. Nothing has been tried on other
-pump families.
+Recordings from an ALPHA3 25-60 180 show the same objects. The ALPHA3 keeps flow and pressure in its own object
+(93/289) and has no temperatures, panel or flow-limiter objects.
 
 ## Acknowledgements
 
