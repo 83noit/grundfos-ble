@@ -846,20 +846,18 @@ ALPHA3_WARNINGS = replace(WARNINGS, type=TYPE_ALPHA3_FAULT_ARRAY, source=_A3R)
 ALPHA3_CONTROLS = Controls(
     modes={
         ControlMode.CONSTANT_PRESSURE: _with_setpoint(ControlMode.CONSTANT_PRESSURE),
-        ControlMode.PROPORTIONAL_PRESSURE: ModeControl(
-            setpoint=USER_SETPOINTS[ControlMode.PROPORTIONAL_PRESSURE]
-        ),
-        ControlMode.CONSTANT_CURVE: ModeControl(
-            setpoint=USER_SETPOINTS[ControlMode.CONSTANT_CURVE]
-        ),
+        ControlMode.PROPORTIONAL_PRESSURE: _with_setpoint(ControlMode.PROPORTIONAL_PRESSURE),
+        ControlMode.CONSTANT_CURVE: _with_setpoint(ControlMode.CONSTANT_CURVE),
         ControlMode.PP_AUTOADAPT: ModeControl(),
         ControlMode.CP_AUTOADAPT: ModeControl(),
         ControlMode.AUTOADAPT_COMBINED: ModeControl(),
     },
     autonight=True,
 )
-"""What ha-grundfos-ble#9 wrote to one ALPHA3 25-60 180. Only the constant-pressure setpoint was
-written there, on its own, so the others are only read."""
+"""Control modes, the constant-pressure setpoint and AutoNight were written to one ALPHA3 25-60 180
+in ha-grundfos-ble#9. Nobody has seen the constant-curve and proportional-pressure setpoints
+written on this pump: they are stored in the ALPHA2 GO's objects and layout, and the pump gives a
+range for each, so an owner's write test can try them."""
 
 ALPHA3 = Profile(
     name="ALPHA3",

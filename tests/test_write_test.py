@@ -361,13 +361,21 @@ async def test_another_pumps_settings_are_not_restored(sim, run) -> None:
     assert sim.sets == []
 
 
-async def test_an_alpha3_is_tested_with_what_it_offers(tmp_path) -> None:
+@pytest.mark.parametrize("in_constant_curve", [False, True])
+async def test_an_alpha3_is_tested_with_what_it_offers(tmp_path, in_constant_curve) -> None:
     sim = alpha3()
+    stored = sim.data("86/14")
+    if in_constant_curve:  # as the ALPHA3 25-60 180 in ha-grundfos-ble#13 runs
+        sim.put("86/8", bytes((1, 0, 2)) + stored[2:6])
+        sim.put("86/10", bytes((0, 6, 2)) + sim.data("86/10")[3:])
     before = state(sim)
     run = Run(sim, tmp_path)
     assert await run.test(), run.text
     assert state(sim) == before
-    assert {ref for ref, _ in sim.sets} == {"86/10", "86/16", "90/8"}
+    assert {ref for ref, _ in sim.sets} == {"86/10", "86/14", "86/16", "86/18", "90/8"}
+    speeds = [read_f32(data, 2) for ref, data in sim.sets if ref == "86/14"]
+    assert speeds[0] != read_f32(stored, 2)
+    assert speeds[-1] == read_f32(stored, 2)
 
 
 def alpha_hwr(sim: SimulatedPump) -> SimulatedPump:

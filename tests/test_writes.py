@@ -447,14 +447,17 @@ def test_stop_is_not_allowed_without_start() -> None:
         WritePermissions(stop=True)
 
 
-async def test_an_alpha3_mode_is_held_to_its_minimum_though_its_setpoint_is_only_read() -> None:
-    recording = load_fixture(FIXTURES.parent / "alpha3" / "captured-2026-12-19.hex")
-    sim = SimulatedPump.from_exchanges(recording)
+async def test_a_mode_is_held_to_its_minimum_though_its_setpoint_is_only_read(sim) -> None:
+    only_read = replace(alpha2go.ALPHA2_GO_CONTROLS.modes[CC], limits=None)
+    controls = replace(
+        alpha2go.ALPHA2_GO_CONTROLS, modes={**alpha2go.ALPHA2_GO_CONTROLS.modes, CC: only_read}
+    )
+    profile = replace(ALPHA2_GO, controls=controls)
     stored = read_f32(sim.data("86/14"), 2)
     with pytest.raises(WriteRefused, match="setpoint stored"):
-        await _allowing(sim, ALPHA3, modes={CC: stored * 1.1}).set_control_mode(CC)
+        await _allowing(sim, profile, modes={CC: stored * 1.1}).set_control_mode(CC)
     with pytest.raises(NotSupported):
-        await _allowing(sim, ALPHA3, modes={CC: 1.0}).set_setpoint(CC, stored)
+        await _allowing(sim, profile, modes={CC: 1.0}).set_setpoint(CC, stored)
     assert sim.sets == []
 
 
@@ -720,17 +723,34 @@ async def test_modes_and_setpoints_a_profile_does_not_offer_are_refused(sim, pum
     assert sim.log == []
 
 
-async def test_an_alpha3_setpoint_is_one_write_in_its_own_mode() -> None:
+@pytest.mark.parametrize(("mode", "ref"), [(CP, "86/16"), (PP, "86/18"), (CC, "86/14")])
+async def test_an_alpha3_setpoint_is_one_write_in_its_own_mode(mode, ref) -> None:
     recording = load_fixture(FIXTURES.parent / "alpha3" / "captured-2026-12-19.hex")
     sim = SimulatedPump.from_exchanges(recording)
     pump = GrundfosPump(sim, ALPHA3, permissions=ALL)
-    await pump.set_control_mode(CP)
+    await pump.set_control_mode(mode)
     sim.sets.clear()
-    limits = await pump.read_factory_limits(CP)
-    assert (await pump.set_setpoint(CP, limits.min)).outcome is WriteOutcome.APPLIED
-    assert [ref for ref, _ in sim.sets] == ["86/16"]
-    with pytest.raises(NotSupported):
-        await pump.set_setpoint(CC, 3000.0)
+    before = sim.data(ref)
+    limits = await pump.read_factory_limits(mode)
+    for outside in (limits.min * 0.99, limits.max * 1.01):
+        with pytest.raises(WriteRefused):
+            await pump.set_setpoint(mode, outside)
+    assert sim.sets == []
+    assert (await pump.set_setpoint(mode, limits.min)).outcome is WriteOutcome.APPLIED
+    assert [written for written, _ in sim.sets] == [ref]
+    after = sim.data(ref)
+    assert read_f32(after, 2) == pytest.approx(limits.min)
+    assert (after[:2], after[6:]) == (before[:2], before[6:])  # the feedback id and gains stay
+
+
+async def test_an_alpha3_takes_no_setpoint_until_writing_is_switched_on() -> None:
+    recording = load_fixture(FIXTURES.parent / "alpha3" / "captured-2026-12-19.hex")
+    sim = SimulatedPump.from_exchanges(recording)
+    pump = GrundfosPump(sim, ALPHA3_OFF, permissions=ALL)
+    for mode in (CP, PP, CC):
+        with pytest.raises(NotSupported):
+            await pump.set_setpoint(mode, 3000.0)
+    assert sim.sets == []
 
 
 @pytest.mark.parametrize("profile", [ALPHA2_GO, ALPHA3, ALPHA_HWR], ids=lambda p: p.name)

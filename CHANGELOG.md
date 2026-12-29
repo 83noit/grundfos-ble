@@ -7,6 +7,12 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
+### Added
+
+- The ALPHA3 profile also offers the constant-curve speed and the proportional-pressure setpoint,
+  inside the range the pump reports, so `write-test` tries them too. Writing to an ALPHA3 stays
+  switched off outside `write-test`.
+
 ## [0.8.0] - 2026-12-28
 
 Everything in 0.8.0b1 to 0.8.0b3 below. This is the first stable release that can change a pump's

@@ -219,8 +219,8 @@ GENIbus encoders send whatever you give them.
 How the write methods behave:
 
 - Each pump's profile says what may be written. The ALPHA2 GO takes control modes, setpoints, flow
-  limiters, AutoNight, start and stop; the ALPHA3 takes control modes, the constant-pressure
-  setpoint and AutoNight; the ALPHA HWR takes control modes, setpoints, flow
+  limiters, AutoNight, start and stop; the ALPHA3 takes control modes, setpoints
+  and AutoNight; the ALPHA HWR takes control modes, setpoints, flow
   limiters, start and stop. No pump takes alarm reset.
 - A constant-flow setpoint past a flow limiter that is on is refused, and so is switching to
   constant flow with such a setpoint stored. Pressure and speed setpoints can't be compared with a
