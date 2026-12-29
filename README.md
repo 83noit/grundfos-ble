@@ -273,7 +273,7 @@ it, and its owner has it running in Home Assistant. Recordings from two more ALP
 and newer pump software, cover both versions of the motor-state object (2 and 3), which share one
 layout. A recording from one ALPHA3 (a 25-40 180) matches what the GO app showed for flow, head,
 power, speed, energy and operating hours, and its owner has it running in Home Assistant.
-Recordings from an ALPHA3 25-60 180 show the same objects. The ALPHA3 keeps flow and pressure in its own object
+So does one from an ALPHA3 25-60 180, also running in Home Assistant. The ALPHA3 keeps flow and pressure in its own object
 (93/289) and has no temperatures, panel or flow-limiter objects.
 
 ## Acknowledgements

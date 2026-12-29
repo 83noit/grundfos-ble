@@ -12,6 +12,9 @@ the API or change defaults; a patch release only fixes bugs.
 - The ALPHA3 profile also offers the constant-curve speed and the proportional-pressure setpoint,
   inside the range the pump reports, so `write-test` tries them too. Writing to an ALPHA3 stays
   switched off outside `write-test`.
+- A recording of an ALPHA3 25-60 180 in `testdata/alpha3`, checked against the Grundfos GO app,
+  with a test replaying it (thanks to [@lunawesley-sys](https://github.com/lunawesley-sys),
+  ha-grundfos-ble#13).
 
 ## [0.8.0] - 2026-12-28
 

@@ -90,3 +90,39 @@ async def test_a_capture_reads_everything_with_the_profile() -> None:
     assert set(capture.readings["errors"]) == {"flow_limiters", "temperatures", "panel_setting"}
     assert capture.probe is not None
     assert not capture.probe.unknown
+
+
+# --- An ALPHA3 25-60 180 --------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def pump_25_60() -> GrundfosPump:
+    transport = ReplayTransport(
+        load_fixture(FIXTURES.parent / "alpha3" / "captured-2026-12-29.hex")
+    )
+    await transport.connect()
+    return GrundfosPump(transport)
+
+
+async def test_a_25_60_reads_like_the_go_app(pump_25_60: GrundfosPump) -> None:
+    """Twelve days before, at the same setpoint, the app showed 1.1 m³/h, 3.3 m, 3950 rpm, 23 W."""
+    identity = await pump_25_60.read_identity(strings=False)
+    assert identity.profile is ALPHA3
+    m = await pump_25_60.read_measurements()
+    assert m.flow_m3h == pytest.approx(1.1, abs=0.05)
+    assert m.head_m == pytest.approx(3.3, abs=0.05)
+    assert m.power_w == pytest.approx(23, abs=0.5)
+    assert m.speed_rpm == pytest.approx(3965, abs=1)
+    operation = await pump_25_60.read_operation()
+    assert operation.control_mode == ControlMode.CONSTANT_CURVE
+    # The app's 75 %, of the 5300 rpm another 25-60 180 gives as its maximum.
+    assert operation.setpoint_display == pytest.approx((0.75 * 5300, "rpm"))
+    stored = await pump_25_60.read_user_setpoint(ControlMode.CONSTANT_CURVE)
+    assert stored.setpoint == operation.setpoint
+    assert await pump_25_60.read_autonight() is True
+    faults = await pump_25_60.read_faults()
+    assert not faults.alarms
+    assert not faults.warnings
+    statistics = await pump_25_60.read_statistics()
+    assert statistics.operating_time_s // 3600 == 29817  # 29532 h twelve days before
+    assert await pump_25_60.read_energy_kwh() == pytest.approx(740.66, abs=0.01)
