@@ -7,6 +7,8 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
+## [0.9.0b2] - 2026-12-30
+
 Beta. The library can now change an ALPHA3's settings too, and only the ones you allow. By default
 nothing is allowed. The ALPHA HWR stays read-only until an owner's `write-test` passes.
 
@@ -459,7 +461,8 @@ Beta, so Home Assistant can record a pump this library doesn't support yet.
 - `grundfos_ble.testing`: a replay transport, a file format for recorded frames, and the
   recorded ALPHA2 GO frames as `FIXTURES`.
 
-[Unreleased]: https://github.com/83noit/grundfos-ble/compare/v0.9.0b1...HEAD
+[Unreleased]: https://github.com/83noit/grundfos-ble/compare/v0.9.0b2...HEAD
+[0.9.0b2]: https://github.com/83noit/grundfos-ble/compare/v0.9.0b1...v0.9.0b2
 [0.9.0b1]: https://github.com/83noit/grundfos-ble/compare/v0.8.0...v0.9.0b1
 [0.8.0]: https://github.com/83noit/grundfos-ble/compare/v0.8.0b3...v0.8.0
 [0.8.0b3]: https://github.com/83noit/grundfos-ble/compare/v0.8.0b2...v0.8.0b3
