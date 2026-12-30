@@ -535,15 +535,18 @@ class GrundfosPump:
         self._refuse_writes()
         return await self._writer.set_autonight(enabled)
 
-    async def start(self) -> WriteResult:
+    async def start(self, *, force: bool = False) -> WriteResult:
         """Start a stopped pump and confirm it.
+
+        A pump that says it runs is sent nothing unless you use ``force``: do that when its motor
+        stands still all the same.
 
         Allowed whoever stopped it. ADJUSTED means it runs, but in another control mode than it
         reported while stopped. A stopped pump reports a setpoint of 0, so check
         ``operation.setpoint`` to see what it runs at.
         """
         self._refuse_start_stop()
-        return await self._writer.set_running(True)
+        return await self._writer.set_running(True, force=force)
 
     async def stop(self) -> WriteResult:
         """Stop the pump and confirm it.

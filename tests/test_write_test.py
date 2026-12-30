@@ -372,10 +372,39 @@ async def test_an_alpha3_is_tested_with_what_it_offers(tmp_path, in_constant_cur
     run = Run(sim, tmp_path)
     assert await run.test(), run.text
     assert state(sim) == before
-    assert {ref for ref, _ in sim.sets} == {"86/10", "86/14", "86/16", "86/18", "90/8"}
+    assert {ref for ref, _ in sim.sets} == {
+        "86/10",
+        "86/14",
+        "86/16",
+        "86/18",
+        "90/8",
+        "STOP",
+        "START",
+    }
     speeds = [read_f32(data, 2) for ref, data in sim.sets if ref == "86/14"]
     assert speeds[0] != read_f32(stored, 2)
     assert speeds[-1] == read_f32(stored, 2)
+
+
+async def test_a_pump_that_does_not_say_it_is_stopped_is_started_again(tmp_path) -> None:
+    """The motor decides, not what the pump says."""
+    sim = alpha3()
+    before = state(sim)
+    running = sim.data("86/8")
+
+    def started(_: bytes) -> bytes:
+        sim.seized = False
+        return running
+
+    sim.seized = True  # at rest from the STOP until a START
+    sim.alter["STOP"] = lambda _: running
+    sim.alter["START"] = started
+    run = Run(sim, tmp_path)
+    assert not await run.test()
+    assert [ref for ref, _ in sim.sets if ref in ("STOP", "START")] == ["STOP", "START"]
+    assert "THE PUMP IS NOT AS IT WAS" not in run.text
+    assert state(sim) == before
+    assert "NOT ALL AS EXPECTED" in run.report.read_text()
 
 
 def alpha_hwr(sim: SimulatedPump) -> SimulatedPump:

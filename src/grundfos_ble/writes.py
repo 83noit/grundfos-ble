@@ -472,8 +472,11 @@ class PumpWriter:
             # AutoNight itself was confirmed off; the next write reads the source again.
             _LOGGER.debug("Could not see AutoNight end: %s", err)
 
-    async def set_running(self, running: bool) -> WriteResult:
-        """Start or stop the pump; see :meth:`GrundfosPump.start` and :meth:`GrundfosPump.stop`."""
+    async def set_running(self, running: bool, *, force: bool = False) -> WriteResult:
+        """Start or stop the pump; see :meth:`GrundfosPump.start` and :meth:`GrundfosPump.stop`.
+
+        ``force`` sends it even if the pump says it is in that state already.
+        """
         command = Command.START if running else Command.STOP
         if command not in self._pump.profile.controls.commands:
             raise NotSupported(f"{self._pump.profile.name}: {command.name} cannot be sent")
@@ -481,11 +484,11 @@ class PumpWriter:
         wanted = OperationMode.AUTO if running else OperationMode.STOP
         async with self._lock:
             before = await self._pump.read_operation()
-            if before.operation_mode == wanted:
+            if before.operation_mode == wanted and not force:
                 return WriteResult(WriteOutcome.UNCHANGED, before, before)
             if not running:
                 _require_ready(before)
-            elif before.operation_mode != OperationMode.STOP:
+            elif before.operation_mode not in (OperationMode.STOP, wanted):
                 raise WriteRefused(
                     RefusalReason.OPERATION_MODE,
                     f"the pump is in operation mode {before.operation_mode}, not stopped",

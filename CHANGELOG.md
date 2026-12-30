@@ -12,10 +12,18 @@ nothing is allowed. The ALPHA HWR stays read-only until an owner's `write-test` 
 
 ### Added
 
-- Changing an ALPHA3's control mode, setpoints and AutoNight. The `write-test` passed on an ALPHA3
+- Changing an ALPHA3's control mode, setpoints and AutoNight, and starting and stopping it. The `write-test` passed on an ALPHA3
   25-60 180 (thanks to [@prapse](https://github.com/prapse),
-  [#8](https://github.com/83noit/grundfos-ble/issues/8)). It can't be started or stopped with the
-  library.
+  [#8](https://github.com/83noit/grundfos-ble/issues/8)). Start and stop use the commands
+  that [@tomwellnitz](https://github.com/tomwellnitz) found to work on an ALPHA3
+  ([esphome#22652](https://github.com/esphome/esphome/pull/22652)).
+- `GrundfosPump.start(force=True)` sends the start even if the pump says it already runs, for when
+  its motor stands still all the same.
+
+### Changed
+
+- If the motor stands still at the end of a `write-test` though the pump says it runs, the test
+  sends a start before it reports that the pump is not as it was.
 
 ## [0.9.0b1] - 2026-12-29
 

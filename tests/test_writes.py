@@ -685,15 +685,29 @@ async def test_a_start_into_another_mode_or_source_is_reported(sim, pump) -> Non
     assert started.operation.control_mode == PP
 
 
-@pytest.mark.parametrize(
-    "profile", [ALPHA3, replace(ALPHA3, start_stop_enabled=True)], ids=["as released", "enabled"]
-)
-async def test_other_pumps_are_neither_started_nor_stopped(sim, profile) -> None:
-    pump = GrundfosPump(sim, profile, permissions=ALL)
-    for write in (pump.start, pump.stop):
-        with pytest.raises(NotSupported):
-            await write()
-    assert sim.log == []
+async def test_an_alpha3_is_stopped_and_started() -> None:
+    recording = load_fixture(FIXTURES.parent / "alpha3" / "captured-2026-12-19.hex")
+    sim = SimulatedPump.from_exchanges(recording)
+    pump = GrundfosPump(sim, ALPHA3, permissions=ALL)
+    assert (await pump.stop()).outcome is WriteOutcome.APPLIED
+    assert _operation_mode(sim) == 1
+    assert (await pump.start()).outcome is WriteOutcome.APPLIED
+    assert _operation_mode(sim) == 0
+    assert [ref for ref, _ in sim.sets] == ["STOP", "START"]
+
+
+async def test_a_pump_that_says_it_runs_is_only_started_with_force(sim, pump) -> None:
+    assert (await pump.start()).outcome is WriteOutcome.UNCHANGED
+    assert sim.sets == []
+    assert (await pump.start(force=True)).outcome is WriteOutcome.APPLIED
+    assert [ref for ref, _ in sim.sets] == ["START"]
+
+
+async def test_force_does_not_start_a_pump_in_another_state(sim, pump) -> None:
+    sim.put("86/8", sim.data("86/8")[:1] + b"\x02" + sim.data("86/8")[2:])
+    with pytest.raises(WriteRefused):
+        await pump.start(force=True)
+    assert sim.sets == []
 
 
 # --- What each pump offers ------------------------------------------------------------------------
@@ -800,7 +814,7 @@ async def test_an_alpha_hwr_setpoint_goes_to_its_own_object_only(sim) -> None:
 
 def test_only_pumps_whose_write_test_passed_are_written_to() -> None:
     assert {p.name for p in alpha2go.PROFILES if p.writes_enabled} == {"ALPHA2 GO", "ALPHA3"}
-    assert {p.name for p in alpha2go.PROFILES if p.start_stop_enabled} == {"ALPHA2 GO"}
+    assert {p.name for p in alpha2go.PROFILES if p.start_stop_enabled} == {"ALPHA2 GO", "ALPHA3"}
 
 
 async def test_settings_can_be_switched_on_without_start_and_stop(sim) -> None:

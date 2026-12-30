@@ -853,11 +853,15 @@ ALPHA3_CONTROLS = Controls(
         ControlMode.AUTOADAPT_COMBINED: ModeControl(),
     },
     autonight=True,
+    commands=frozenset({Command.START, Command.STOP}),
 )
 """An owner's write test changed the control modes, the constant-pressure setpoint and AutoNight on
 an ALPHA3 25-60 180 (grundfos-ble#8). It ran constant curve and proportional pressure at their
 stored setpoints; those are the same object type and version as constant pressure's (302 v1), and
-the pump gives a range for each."""
+the pump gives a range for each.
+
+Start and stop are the plain commands that esphome#22652's author uses on an ALPHA3, without REMOTE,
+which would keep it from answering for 35-45 s."""
 
 ALPHA3 = Profile(
     name="ALPHA3",
@@ -883,10 +887,11 @@ ALPHA3 = Profile(
     },
     controls=ALPHA3_CONTROLS,
     writes_enabled=True,
+    start_stop_enabled=True,
 )
 """The ALPHA3 (family 52, type 1), from an ALPHA3 25-40 180's recording
 checked against the Grundfos GO app, and an ALPHA3 25-60 180's in ha-grundfos-ble#9. A write test
-passed on a 25-60 180 on 2026-12-30 (grundfos-ble#8), without starting or stopping it.
+passed on a 25-60 180 on 2026-12-30 (grundfos-ble#8); start and stop are from esphome#22652.
 
 Flow and pressure live in 93/289 (type 304), the motor state is version 1, and alarms and
 warnings answer as type 233; operation, setpoints, statistics, energy and AutoNight are the

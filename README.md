@@ -195,8 +195,8 @@ where each item comes from, is in
 ## Known limitations
 
 **Writing is only switched on for the ALPHA2 GO and the ALPHA3.** The write methods of the ALPHA HWR raise
-`NotSupported` until an owner's [write test](#testing-writes-on-your-pump) passes. Starting and stopping are switched on separately, once a test with
-`--include-stop` has passed: so far only for the ALPHA2 GO. A pump only takes the changes you allow, so upgrading never starts
+`NotSupported` until an owner's [write test](#testing-writes-on-your-pump) passes. Starting and stopping are switched on separately, for the
+same two pumps so far. A pump only takes the changes you allow, so upgrading never starts
 writes by itself:
 
     pump = GrundfosPump(
@@ -219,8 +219,8 @@ GENIbus encoders send whatever you give them.
 How the write methods behave:
 
 - Each pump's profile says what may be written. The ALPHA2 GO takes control modes, setpoints, flow
-  limiters, AutoNight, start and stop; the ALPHA3 takes control modes, setpoints
-  and AutoNight; the ALPHA HWR takes control modes, setpoints, flow
+  limiters, AutoNight, start and stop; the ALPHA3 takes control modes, setpoints,
+  AutoNight, start and stop; the ALPHA HWR takes control modes, setpoints, flow
   limiters, start and stop. No pump takes alarm reset.
 - A constant-flow setpoint past a flow limiter that is on is refused, and so is switching to
   constant flow with such a setpoint stored. Pressure and speed setpoints can't be compared with a

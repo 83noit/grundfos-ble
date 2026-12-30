@@ -152,7 +152,8 @@ class Profile:
     test uses ``controls``."""
     start_stop_enabled: bool = False
     """Whether this release starts and stops this pump. Turned on separately, once a write test
-    with ``--include-stop`` has passed: a pump can take its settings and still not start again."""
+    with ``--include-stop`` has passed or another project has shown the same commands to work on
+    it: a pump can take its settings and still not start again."""
     may_rest: bool = False
     """Whether its motor can stand still by itself while the pump runs normally."""
 

@@ -536,6 +536,12 @@ class WriteTest:
                     wrong = await self._still_different()
                 if not wrong:
                     wrong = await self._not_turning()
+                    if wrong and self._may_start_anyway():
+                        # A model may not say that it is stopped: go by the motor.
+                        await self._back(
+                            Step("start it anyway", lambda w: w.set_running(True, force=True))
+                        )
+                        wrong = await self._not_turning()
                     self.at_rest = None
                     if wrong and self.pump.profile.may_rest:
                         self.at_rest, wrong = wrong[0], []
@@ -547,6 +553,11 @@ class WriteTest:
             for line in wrong:
                 self.say(f"  not back yet: {line}")
         return wrong
+
+    def _may_start_anyway(self) -> bool:
+        """Whether a motor at rest means the pump is stopped, and it can be started."""
+        profile = self.pump.profile
+        return not profile.may_rest and Command.START in profile.controls.commands
 
     async def _still_different(self) -> list[str]:
         await self._link_up()
