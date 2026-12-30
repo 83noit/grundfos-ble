@@ -7,6 +7,16 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
+Beta. The library can now change an ALPHA3's settings too, and only the ones you allow. By default
+nothing is allowed. The ALPHA HWR stays read-only until an owner's `write-test` passes.
+
+### Added
+
+- Changing an ALPHA3's control mode, setpoints and AutoNight. The `write-test` passed on an ALPHA3
+  25-60 180 (thanks to [@prapse](https://github.com/prapse),
+  [#8](https://github.com/83noit/grundfos-ble/issues/8)). It can't be started or stopped with the
+  library.
+
 ## [0.9.0b1] - 2026-12-29
 
 Beta, for ALPHA3 owners who want to run `write-test`: it now tries the speed too. Which pumps take

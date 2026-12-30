@@ -854,10 +854,10 @@ ALPHA3_CONTROLS = Controls(
     },
     autonight=True,
 )
-"""Control modes, the constant-pressure setpoint and AutoNight were written to one ALPHA3 25-60 180
-in ha-grundfos-ble#9. Nobody has seen the constant-curve and proportional-pressure setpoints
-written on this pump: they are stored in the ALPHA2 GO's objects and layout, and the pump gives a
-range for each, so an owner's write test can try them."""
+"""An owner's write test changed the control modes, the constant-pressure setpoint and AutoNight on
+an ALPHA3 25-60 180 (grundfos-ble#8). It ran constant curve and proportional pressure at their
+stored setpoints; those are the same object type and version as constant pressure's (302 v1), and
+the pump gives a range for each."""
 
 ALPHA3 = Profile(
     name="ALPHA3",
@@ -882,9 +882,11 @@ ALPHA3 = Profile(
         )
     },
     controls=ALPHA3_CONTROLS,
+    writes_enabled=True,
 )
 """The ALPHA3 (family 52, type 1), from an ALPHA3 25-40 180's recording
-checked against the Grundfos GO app, and an ALPHA3 25-60 180's in ha-grundfos-ble#9.
+checked against the Grundfos GO app, and an ALPHA3 25-60 180's in ha-grundfos-ble#9. A write test
+passed on a 25-60 180 on 2026-12-30 (grundfos-ble#8), without starting or stopping it.
 
 Flow and pressure live in 93/289 (type 304), the motor state is version 1, and alarms and
 warnings answer as type 233; operation, setpoints, statistics, energy and AutoNight are the

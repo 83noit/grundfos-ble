@@ -287,11 +287,25 @@ WRITES = [
 
 
 @pytest.mark.parametrize("write", WRITES)
-@pytest.mark.parametrize("profile", [alpha2go.ALPHA3, alpha2go.ALPHA_HWR], ids=lambda p: p.name)
-async def test_a_pump_not_tested_yet_is_not_written_to(write, profile) -> None:
+async def test_a_pump_not_tested_yet_is_not_written_to(write) -> None:
     transport = ReplayTransport([])
     with pytest.raises(NotSupported, match="not enabled in this release"):
-        await write(GrundfosPump(transport, profile, permissions=EVERYTHING))
+        await write(GrundfosPump(transport, alpha2go.ALPHA_HWR, permissions=EVERYTHING))
+    assert transport.sent == []
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        pytest.param(lambda p: p.set_control_mode(ControlMode.CP_AUTOADAPT), id="control-mode"),
+        pytest.param(lambda p: p.set_setpoint(ControlMode.CONSTANT_CURVE, 3000.0), id="setpoint"),
+        pytest.param(lambda p: p.set_autonight(True), id="autonight"),
+    ],
+)
+async def test_an_alpha3_changes_nothing_without_permissions(write) -> None:
+    transport = ReplayTransport([])
+    with pytest.raises(WriteRefused, match="not allowed"):
+        await write(GrundfosPump(transport, alpha2go.ALPHA3))
     assert transport.sent == []
 
 

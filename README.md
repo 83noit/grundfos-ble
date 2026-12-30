@@ -15,9 +15,9 @@ data. That should make related Grundfos Bluetooth pumps (SCALA1) easier to add l
 works yet.
 
 **This is an early release.** It reads what the pump is doing and its settings. It can also change
-an **ALPHA2 GO**'s settings, but only the ones you allow; by default it changes nothing. On an
-ALPHA3 or ALPHA HWR it only reads until an owner's [write test](#testing-writes-on-your-pump) has
-passed on that model.
+the settings of an **ALPHA2 GO** or **ALPHA3**, but only the ones you allow; by default it changes
+nothing. On an ALPHA HWR it only reads until an owner's
+[write test](#testing-writes-on-your-pump) has passed on that model.
 
 It was written for the Home Assistant integration
 [ha-grundfos-ble](https://github.com/83noit/ha-grundfos-ble), but it doesn't need Home
@@ -27,8 +27,8 @@ This project has nothing to do with Grundfos. Product names are only there to sa
 it works with.
 
 **Safety.** A circulator pump is part of your heating. This library can change how the
-pump runs if you let it, and wrong settings can stop the water moving. The library has been tested on one ALPHA2 GO, on ALPHA HWRs of two owners and on one
-owner's ALPHA3, and comes with no warranty (see the [licence](https://github.com/83noit/grundfos-ble/blob/main/LICENSE)).
+pump runs if you let it, and wrong settings can stop the water moving. The library has been tested on one ALPHA2 GO, on ALPHA HWRs of two owners and on
+ALPHA3s of several owners, and comes with no warranty (see the [licence](https://github.com/83noit/grundfos-ble/blob/main/LICENSE)).
 Use it at your own risk.
 
 ## What it does
@@ -194,9 +194,9 @@ where each item comes from, is in
 
 ## Known limitations
 
-**Writing is only switched on for the ALPHA2 GO.** The write methods of the ALPHA3 and ALPHA HWR raise
+**Writing is only switched on for the ALPHA2 GO and the ALPHA3.** The write methods of the ALPHA HWR raise
 `NotSupported` until an owner's [write test](#testing-writes-on-your-pump) passes. Starting and stopping are switched on separately, once a test with
-`--include-stop` has passed. A pump only takes the changes you allow, so upgrading never starts
+`--include-stop` has passed: so far only for the ALPHA2 GO. A pump only takes the changes you allow, so upgrading never starts
 writes by itself:
 
     pump = GrundfosPump(
@@ -273,7 +273,8 @@ it, and its owner has it running in Home Assistant. Recordings from two more ALP
 and newer pump software, cover both versions of the motor-state object (2 and 3), which share one
 layout. A recording from one ALPHA3 (a 25-40 180) matches what the GO app showed for flow, head,
 power, speed, energy and operating hours, and its owner has it running in Home Assistant.
-So does one from an ALPHA3 25-60 180, also running in Home Assistant. The ALPHA3 keeps flow and pressure in its own object
+So does one from an ALPHA3 25-60 180, also running in Home Assistant, and the write test passed on
+another 25-60 180. The ALPHA3 keeps flow and pressure in its own object
 (93/289) and has no temperatures, panel or flow-limiter objects.
 
 ## Acknowledgements

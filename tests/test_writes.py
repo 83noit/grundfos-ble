@@ -25,10 +25,8 @@ from grundfos_ble.pump import GrundfosPump
 from grundfos_ble.registry import alpha2go
 from grundfos_ble.registry.alpha2go import (
     ALPHA2_GO,
+    ALPHA3,
     ControlMode,
-)
-from grundfos_ble.registry.alpha2go import (
-    ALPHA3 as ALPHA3_OFF,
 )
 from grundfos_ble.registry.alpha2go import (
     ALPHA_HWR as ALPHA_HWR_OFF,
@@ -49,7 +47,6 @@ CP, PP = ControlMode.CONSTANT_PRESSURE, ControlMode.PROPORTIONAL_PRESSURE
 CC, CF = ControlMode.CONSTANT_CURVE, ControlMode.CONSTANT_FLOW
 M3H = 1 / 3600
 # As a release would once an owner's test has passed.
-ALPHA3 = replace(ALPHA3_OFF, writes_enabled=True, start_stop_enabled=True)
 ALPHA_HWR = replace(ALPHA_HWR_OFF, writes_enabled=True, start_stop_enabled=True)
 ADAPT = (ControlMode.CP_AUTOADAPT, ControlMode.PP_AUTOADAPT, ControlMode.AUTOADAPT_COMBINED)
 ALL = WritePermissions(
@@ -688,7 +685,9 @@ async def test_a_start_into_another_mode_or_source_is_reported(sim, pump) -> Non
     assert started.operation.control_mode == PP
 
 
-@pytest.mark.parametrize("profile", [ALPHA3], ids=lambda p: p.name)
+@pytest.mark.parametrize(
+    "profile", [ALPHA3, replace(ALPHA3, start_stop_enabled=True)], ids=["as released", "enabled"]
+)
 async def test_other_pumps_are_neither_started_nor_stopped(sim, profile) -> None:
     pump = GrundfosPump(sim, profile, permissions=ALL)
     for write in (pump.start, pump.stop):
@@ -746,7 +745,7 @@ async def test_an_alpha3_setpoint_is_one_write_in_its_own_mode(mode, ref) -> Non
 async def test_an_alpha3_takes_no_setpoint_until_writing_is_switched_on() -> None:
     recording = load_fixture(FIXTURES.parent / "alpha3" / "captured-2026-12-19.hex")
     sim = SimulatedPump.from_exchanges(recording)
-    pump = GrundfosPump(sim, ALPHA3_OFF, permissions=ALL)
+    pump = GrundfosPump(sim, replace(ALPHA3, writes_enabled=False), permissions=ALL)
     for mode in (CP, PP, CC):
         with pytest.raises(NotSupported):
             await pump.set_setpoint(mode, 3000.0)
@@ -800,7 +799,7 @@ async def test_an_alpha_hwr_setpoint_goes_to_its_own_object_only(sim) -> None:
 
 
 def test_only_pumps_whose_write_test_passed_are_written_to() -> None:
-    assert {p.name for p in alpha2go.PROFILES if p.writes_enabled} == {"ALPHA2 GO"}
+    assert {p.name for p in alpha2go.PROFILES if p.writes_enabled} == {"ALPHA2 GO", "ALPHA3"}
     assert {p.name for p in alpha2go.PROFILES if p.start_stop_enabled} == {"ALPHA2 GO"}
 
 
