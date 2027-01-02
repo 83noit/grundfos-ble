@@ -80,13 +80,13 @@ stored"), and `FF C0 00 00` is NaN.
 |---|---|---|---|
 | 93/290 process values | 565 v2, 36 B | flow m³/s @0, Δp Pa @4, N/A @8 @12, media °C @16, ΔT @20, flow m³/h @24, head m @28, "kv" @32 | measured (temps N/A on a heating pump) |
 | 87/69 motor state | 256 v3 (v2 on older ALPHA HWR software, same layout), 41 B | grid V @0, DC-link V @4, A @8, W @12, W @16 (shaft?), rpm @20, NaN @24 @28, electronics °C @32 | measured (v2 answered); @16/@32 meaning unconfirmed |
-| 86/8 realised operation | 303, 7 B | source u8, operation mode u8, control mode u8, setpoint f32 (Pa / rpm / m³/s) | captured; answered on the ALPHA2 GO |
+| 86/8 realised operation | 303, 7 B | source u8, operation mode u8, control mode u8, setpoint f32 (Pa / rpm / m³/s). In proportional pressure, the point on the curve at the present flow, not the setpoint stored in 86/18 ([below](#proportional-pressure)) | captured; answered on the ALPHA2 GO |
 | 86/6 local request, 86/10 control-mode request (RW) | 303 | same; SET 86/10 as `00 06 mode 7F FF FF FF` | captured |
 | 86/13,15,17,19,21,39 factory limits | 301, 28 B | default, min, max, resulting min, Kp, Ti, Td | captured; 13, 15, 17, 39 answered on the ALPHA2 GO |
 | 86/14,16,18,20,22,40 user setpoint (RW) | 302, 18 B | feedback id u16, setpoint f32, Kp, Ti, Td; write = read-modify-write | captured (20/22 unverified); 14, 16, 18, 40 answered on the ALPHA2 GO |
 | 86/350 panel setting | 868, 1 B | enum 0–20 | captured; answered on the ALPHA2 GO |
 | 86/351–359 panel presets | 869, 5 B | mode u8, setpoint f32 | captured |
-| 86/600, 86/601 flow limiters (RW) | 895, 18 B | id, enabled, limit m³/s, Kp, Ti, Td | captured; answered on the ALPHA2 GO |
+| 86/600, 86/601 flow limiters (RW) | 895, 18 B | id, enabled, limit m³/s, Kp, Ti, Td. An ALPHA HWR 15-29 switched 86/600 off while its control mode (86/10) was changed | captured; answered on the ALPHA2 GO |
 | 86/620, 86/621 limiter ranges | 897 v1, 9 B | id, lower, upper (m³/s) | captured; answered on the ALPHA2 GO |
 | 90/8 AutoNight (RW) | 333, 1 B | bool | captured; answered on the ALPHA2 GO |
 | 90/4 PP curve | 286, 25 B | quadratic u8, foot point, ?, c0, c1, c2, foot point min | captured |
@@ -121,6 +121,7 @@ BLE software 92811431V06.00.01.00001; the pump software differs, and with it the
 | Pump software | 87/69 | Flow | Head | Grid | DC-link | Current | Power | @16 | Speed | @32 |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 92601618V03.00.00.00695 | v2, 41 B | 0.990 m³/h | 2.61 m | 117.1 V | 164.6 V | 0.192 A | 16.5 W | 17.2 W | 3522 rpm | zero bytes |
+| 92601618V04.01.01.02200 (a 15-29, 2027-01-02) | v2, 41 B | 0.269 m³/h | 1.68 m | 119.4 V | 167.8 V | 0.089 A | 5.81 W | 5.90 W | 2752 rpm | zero bytes |
 | 92601618V04.02.01.02539 | v3, 41 B | 0.906 m³/h | 3.83 m | 116.4 V | 162.4 V | 0.238 A | 24.2 W | 24.0 W | 4162 rpm | zero bytes |
 
 The two versions have the same size, and every v3 field reads as a plausible value at the same
@@ -130,6 +131,21 @@ byte the same in both (NaN, NaN, zero bytes, `01 00 00 00 00`). The library ther
 v2 with the v3 layout. Nobody has compared the v2 values with the GO app or the pump's display
 yet, so treat v2 as **answered**, not measured. Any other version is still refused with
 `ObjectVersionError`. The process values (93/290) are v2 on both pumps.
+
+## Proportional pressure
+
+The stored setpoint (86/18) is the top of a curve: the head rises with the flow and reaches it at
+high flow. The running setpoint (86/8) is the point on the curve at the present flow. Measured with
+the library's write test:
+
+| Pump | Flow in the reading closest to it | Stored (86/18) | Running (86/8) |
+|---|---|---|---|
+| ALPHA HWR 15-29 | 0.26 m³/h | 29250 Pa | 13677 Pa |
+| ALPHA HWR 15-29 | 0.26 m³/h | 28000 Pa | 12958 Pa |
+| ALPHA3 25-60 180 | 0.57 m³/h | 29412 Pa | 17364 Pa |
+| ALPHA2 GO XX-75 | 3.4 m³/h | 41912 Pa | 41912 Pa |
+
+So a change of this setpoint can only be confirmed from 86/18.
 
 ## Open questions
 
