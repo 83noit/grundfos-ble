@@ -62,6 +62,7 @@ def writes_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("grundfos_ble.writes.CONFIRM_TIMEOUT", 0.05)
     monkeypatch.setattr("grundfos_ble.writes.RUN_STATE_TIMEOUT", 0.05)
     monkeypatch.setattr("grundfos_ble.writes.CONFIRM_INTERVAL", 0.001)
+    monkeypatch.setattr("grundfos_ble.writes.LIMITER_SETTLING", 0.02)
 
 
 @pytest.fixture
@@ -1350,7 +1351,7 @@ async def test_a_limiter_that_cannot_be_put_back_is_reported(sim, pump, limited)
     sim.refuse["86/600"] = 3
     with pytest.raises(WriteFailed, match="flow limiter") as failed:
         await pump.set_control_mode(CP)
-    assert failed.value.outcome is WriteOutcome.PARTIAL
+    assert failed.value.outcome is WriteOutcome.LIMITER_LOST
     assert failed.value.flow_limiter_may_be_off
     assert failed.value.operation.control_mode == CP
     assert pickle.loads(pickle.dumps(failed.value)).flow_limiter_may_be_off
@@ -1411,3 +1412,137 @@ async def test_a_cancelled_mode_change_still_puts_the_limiter_back(sim, pump, li
     with pytest.raises(asyncio.CancelledError):
         await task
     assert sim.data("86/600") == limited
+
+
+async def test_a_limiter_that_goes_off_a_moment_later_is_put_back(sim, pump, limited) -> None:
+    sim.mode_drops_limiters = False
+    get, reads = sim._get, 0
+
+    def later(ref: str) -> bytes:
+        nonlocal reads
+        if ref == "86/600" and sim.sets:
+            reads += 1
+            if reads == 3:
+                sim.put(ref, limited[:1] + b"\x00" + limited[2:])
+        return get(ref)
+
+    sim._get = later
+    assert (await pump.set_control_mode(CP)).limiters_restored == ("max",)
+    assert sim.data("86/600") == limited
+
+
+async def test_a_setpoint_alone_that_switches_a_limiter_off_is_noticed(sim, limited) -> None:
+    def drop(data: bytes) -> bytes:
+        sim.put("86/600", limited[:1] + b"\x00" + limited[2:])
+        return data
+
+    sim.alter["86/14"] = drop
+    pump = GrundfosPump(sim, ALPHA_HWR, permissions=ALL)
+    assert (await pump.set_setpoint(CC, 3100.0)).limiters_restored == ("max",)
+    assert sim.data("86/600") == limited
+
+
+async def test_one_limiter_that_is_refused_does_not_cost_the_other(sim, pump, limited) -> None:
+    raw = sim.data("86/601")
+    sim.put("86/601", raw[:1] + b"\x01" + raw[2:])
+    sim.refuse["86/600"] = 3
+    with pytest.raises(WriteFailed) as failed:
+        await pump.set_control_mode(CP)
+    assert failed.value.flow_limiter_may_be_off
+    assert sim.data("86/601")[1] == 1
+
+
+@pytest.mark.parametrize("fault", ["busy_reads", "drop_reads"])
+async def test_one_bad_reading_does_not_fail_the_change(sim, pump, limited, fault) -> None:
+    get = sim._get
+
+    def bad(ref: str) -> bytes:
+        if ref == "86/600" and sim.sets and sim._get is bad:
+            sim._get = get
+            if fault == "busy_reads":
+                return b"\x02"
+            sim.connected = False
+            raise ConnectionLost("dropped")
+        return get(ref)
+
+    sim._get = bad
+    assert (await pump.set_control_mode(CP)).limiters_restored == ("max",)
+
+
+async def test_a_limiter_still_on_at_another_limit_is_left_alone(sim, pump, limited) -> None:
+    other = limited[:2] + encode_f32(1.5 * M3H) + limited[6:]
+
+    def panel(data: bytes) -> bytes:
+        sim.put("86/600", other)
+        return data
+
+    sim.mode_drops_limiters = False
+    sim.alter["86/10"] = panel
+    assert (await pump.set_control_mode(CP)).outcome is WriteOutcome.APPLIED
+    assert sim.data("86/600") == other
+
+
+async def test_a_limiter_in_an_unknown_version_does_not_block_the_mode(sim, pump, limited) -> None:
+    kind, version, data = sim.objects["86/600"]
+    sim.objects["86/600"] = (kind, version + 1, data)
+    assert (await pump.set_control_mode(CP)).outcome is WriteOutcome.APPLIED
+
+
+async def test_a_change_that_times_out_still_tells_what_became_of_it(sim, pump, limited) -> None:
+    sim.refuse["86/600"] = 3
+    sim.lag = 5
+    with pytest.raises(TimeoutError) as caught:
+        async with asyncio.timeout(0.002):
+            await pump.set_control_mode(CP)
+    cause = caught.value.__cause__.__cause__
+    assert isinstance(cause, WriteFailed)
+    assert cause.flow_limiter_may_be_off
+
+
+async def test_going_back_to_proportional_pressure_is_not_low(sim) -> None:
+    """The setpoint that was too low is the other mode's."""
+    sim.on_curve = 0.5
+    sim.put("86/10", sim.data("86/10")[:2] + bytes((PP,)) + sim.data("86/10")[3:])
+    for ref, value in (("86/18", 30000.0), ("86/16", 10000.0)):
+        sim.put(ref, sim.data(ref)[:2] + encode_f32(value) + sim.data(ref)[6:])
+    sim._run()
+    sim.refuse["86/16"] = 3
+    permissions = replace(ALL, modes={**ALL.modes, PP: 28000.0, CP: 20000.0})
+    with pytest.raises(WriteFailed, match="back to control mode") as failed:
+        await GrundfosPump(sim, ALPHA2_GO, permissions=permissions).set_setpoint(CP, 24510.0)
+    assert not failed.value.may_be_below_minimum
+
+
+@pytest.mark.parametrize("drops", [False, True])
+async def test_a_start_that_switches_a_limiter_off_switches_it_on_again(
+    sim, pump, limited, drops
+) -> None:
+    _set_running(sim, operation=1)
+    get = sim._get
+
+    def dropped(ref: str) -> bytes:
+        if ref == "86/600" and drops and sim.sets[-1:] == [("START", b"")]:
+            sim.put(ref, limited[:1] + b"\x00" + limited[2:])
+        return get(ref)
+
+    sim._get = dropped
+    started = await pump.start()
+    assert started.limiters_restored == (("max",) if drops else ())
+    assert sim.data("86/600") == limited
+
+
+async def test_a_limiter_lost_by_a_stop_is_told(sim, pump, limited) -> None:
+    """Nothing is written to a stopped pump, as that might start it."""
+    get = sim._get
+
+    def dropped(ref: str) -> bytes:
+        if ref == "86/600" and sim.sets:
+            sim.put(ref, limited[:1] + b"\x00" + limited[2:])
+        return get(ref)
+
+    sim._get = dropped
+    with pytest.raises(WriteFailed) as failed:
+        await pump.stop()
+    assert failed.value.outcome is WriteOutcome.LIMITER_LOST
+    assert failed.value.operation.operation_mode == 1
+    assert [name for name, _ in sim.sets] == ["STOP"]

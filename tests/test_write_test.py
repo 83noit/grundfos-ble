@@ -30,6 +30,7 @@ from grundfos_ble.write_test import (
     run_write_test,
     save,
     saved_settings,
+    take_snapshot,
 )
 
 ADDRESS = "AA:BB:CC:DD:EE:FF"
@@ -41,6 +42,7 @@ def quick(monkeypatch: pytest.MonkeyPatch) -> None:
     for name, value in (("CONFIRM_TIMEOUT", 0.02), ("RUN_STATE_TIMEOUT", 0.02)):
         monkeypatch.setattr(f"grundfos_ble.writes.{name}", value)
     monkeypatch.setattr("grundfos_ble.writes.CONFIRM_INTERVAL", 0.001)
+    monkeypatch.setattr("grundfos_ble.writes.LIMITER_SETTLING", 0.01)
     for name in ("HOLD_SECONDS", "RETRY_SECONDS", "LATE_STOP_SECONDS", "LATE_WRITE_SECONDS"):
         monkeypatch.setattr(f"grundfos_ble.write_test.{name}", 0.0)
 
@@ -882,3 +884,28 @@ async def test_a_limiter_lost_later_fails_the_step(sim, run, monkeypatch) -> Non
     assert not await run.test()
     assert "max flow limiter is off, it was on" in run.text
     assert sim.data("86/600") == held  # put back at the end
+
+
+async def test_settings_saved_in_proportional_pressure_by_0_9_0b2_can_go_back(sim, run) -> None:
+    sim.on_curve = 0.5
+    sim.put("86/10", sim.data("86/10")[:2] + b"\x01" + sim.data("86/10")[3:])
+    sim._run()
+    held, _ = await take_snapshot(GrundfosPump(sim, alpha2go.ALPHA2_GO))
+    save(saved_settings(run.report), ADDRESS, replace(held, setpoint=39216.0))
+    _set(sim, "86/18", 42000.0)
+    assert await run.restore(), run.text
+
+
+async def test_a_resting_model_the_test_stopped_is_started_by_its_motor(sim, run) -> None:
+    alpha_hwr(sim)
+    sim.ignore.add("STOP")  # it stops, but never says so
+    turns = sim._turns
+
+    def at_rest_once_stopped() -> bool:
+        sent = [ref for ref, _ in sim.sets if ref in ("STOP", "START")]
+        return sent[-1:] != ["STOP"] and turns()
+
+    sim._turns = at_rest_once_stopped
+    assert not await run.test()
+    assert [ref for ref, _ in sim.sets][-1] == "START"
+    assert "Every setting is as it was" in run.text

@@ -484,10 +484,10 @@ class GrundfosPump:
         when its stored setpoint is past a flow limiter that is on. ``force`` sends the
         write even when the pump already runs ``mode``.
 
-        If the change switches off a flow limiter that was on, as an ALPHA HWR did, it is switched
-        on again, and a cancellation waits for that. This needs no permission. The result's
-        ``limiters_restored`` names it, and ``flow_limiter_may_be_off`` of :class:`WriteFailed`
-        says that it may have been lost.
+        A flow limiter that is on is watched for two seconds afterwards. If the change switches it
+        off, as an ALPHA HWR did, it is switched on again, and a cancellation waits for that. This
+        needs no permission. The result's ``limiters_restored`` names it, and
+        ``flow_limiter_may_be_off`` of :class:`WriteFailed` says that it may have been lost.
 
         Raises :class:`WriteRefused` when nothing was sent and :class:`WriteFailed` otherwise.
         """

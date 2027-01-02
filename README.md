@@ -220,8 +220,8 @@ How the write methods behave:
 - A constant-flow setpoint past a flow limiter that is on is refused, and so is switching to
   constant flow with such a setpoint stored. Pressure and speed setpoints can't be compared with a
   flow limit; the pump applies its limiter by itself.
-- If a change of control mode switches off a flow limiter that was on, as an ALPHA HWR has done, the
-  library switches it on again. `WriteFailed.flow_limiter_may_be_off` says when it couldn't.
+- If a change of control mode or setpoint, a start or a stop switches off a flow limiter that was on, as an ALPHA HWR
+  has done, the library switches it on again. It watches for that for two seconds. `WriteFailed.flow_limiter_may_be_off` says when it couldn't.
 - In proportional pressure the pump runs at a point on a curve that follows the flow, so
   `read_operation()` gives less than the setpoint. `read_user_setpoint()` gives the setpoint.
 - **A stopped pump stays stopped, even after a power cut** (measured on an ALPHA2 GO, 75 s without

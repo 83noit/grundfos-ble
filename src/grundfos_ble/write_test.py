@@ -141,6 +141,7 @@ class Snapshot:
         """Tell whether ``other`` runs elsewhere, whatever it holds. AutoNight has its own."""
         return (
             self.setpoint is not None
+            and self.control_mode not in CURVE_MODES  # as 0.9.0b2 saved it
             and other.control_source != ControlSource.AUTONIGHT
             and not _same(self.setpoint, other.setpoint)
         )
@@ -556,6 +557,7 @@ class WriteTest:
         self.results: list[StepResult] = []
         self.at_rest: str | None = None
         """Set when everything is back but the motor of a pump that may rest stands still."""
+        self._sent_stop = False
         self._may_still_come = 0.0
         """Seconds to wait before trusting that a write that was not confirmed did nothing."""
         self._writer = PumpWriter(
@@ -618,7 +620,9 @@ class WriteTest:
     def _may_start_anyway(self) -> bool:
         """Whether a motor at rest means the pump is stopped, and it can be started."""
         profile = self.pump.profile
-        return not profile.may_rest and Command.START in profile.controls.commands
+        return (
+            self._sent_stop or not profile.may_rest
+        ) and Command.START in profile.controls.commands
 
     async def _still_different(self) -> list[str]:
         await self._link_up()
@@ -638,6 +642,7 @@ class WriteTest:
     def watch_for_late_changes(self) -> None:
         """Make :meth:`put_back` wait as after a stop that was not confirmed."""
         self._may_still_come = LATE_STOP_SECONDS
+        self._sent_stop = True
 
     async def source_change(self) -> str | None:
         """Say who controls the pump now, if that changed since the start."""
@@ -725,6 +730,7 @@ class WriteTest:
 
     async def _do(self, step: Step) -> None:
         self.recorder.label = step.label
+        self._sent_stop = self._sent_stop or step.label == "stop"
         first = len(self.recorder.timings)
         uncertain: GrundfosError | None = None
         # Until it is confirmed: a write cut short, by a cancellation too, may still show later.

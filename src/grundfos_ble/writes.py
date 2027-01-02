@@ -32,6 +32,7 @@ from grundfos_ble.exceptions import (
     GrundfosError,
     NackError,
     NotSupported,
+    ObjectVersionError,
     ProtocolError,
     RefusalReason,
     WriteFailed,
@@ -64,6 +65,10 @@ allows an ALPHA3 three readings two seconds apart. Not measured by this project.
 RUN_STATE_TIMEOUT: Final = 20.0
 """Seconds a start or stop is given to show. One ALPHA2 GO reported each within 0.2 s and turned at
 full speed about 1 s after a START; another user saw about 13 s (esphome-alpha2go#3)."""
+LIMITER_SETTLING: Final = 2.0
+"""Seconds a flow limiter that is on is watched after a change, as the pump may switch it off."""
+LIMITER_TIMEOUT: Final = 30.0
+"""Most seconds spent on watching the limiters and putting them back, a reconnection included."""
 CONFIRM_INTERVAL: Final = 0.5
 """Seconds between two readings while waiting for a write to show."""
 _LIMIT_TOLERANCE: Final = 1e-5
@@ -115,7 +120,9 @@ class WriteOutcome(StrEnum):
     REJECTED = "rejected"
     """The pump refused it, and nothing changed."""
     PARTIAL = "partial"
-    """The control mode changed but the setpoint was not applied, or a flow limiter was lost."""
+    """The control mode changed but the setpoint was not applied."""
+    LIMITER_LOST = "limiter_lost"
+    """It was applied, but a flow limiter that was on may be off now."""
     UNKNOWN = "unknown"
     """It could not be confirmed: it may or may not have been applied, or may still be."""
 
@@ -132,7 +139,7 @@ class WriteResult:
     data: bytes = b""
     """The written object as the pump holds it now."""
     limiters_restored: tuple[str, ...] = ()
-    """The flow limiters ("max", "min") the change of control mode switched off, on again now."""
+    """The flow limiters ("max", "min") the change switched off, on again now."""
 
     @property
     def control_source_changed(self) -> bool:
@@ -212,7 +219,7 @@ class PumpWriter:
                     await self._send(spec, data)
                     operation = await self._confirm_mode(mode, before)
                 except WriteFailed as err:
-                    raise self._judged(err, before) from err.__cause__
+                    raise self._judged(err, before, mode) from err.__cause__
                 return WriteResult(WriteOutcome.APPLIED, before, operation, data)
 
             return await self._keep_limiters(await self._limiters_on(), change)
@@ -268,7 +275,7 @@ class PumpWriter:
             request = None
             if self._pump.profile.controls.mode_with_setpoint or not was_running:
                 request = await self._mode_request(mode)
-            limiters = {} if request is None else await self._limiters_on()
+            limiters = await self._limiters_on()
             if only_if_running:
                 # Last of all reads: the request above would undo a mode chosen since the first.
                 before = await self._pump.read_operation()
@@ -290,17 +297,23 @@ class PumpWriter:
                 try:
                     return await (_finish(write) if too_low else write)
                 except WriteFailed as err:
-                    raise self._judged(err, ran_before, stored_low=stored_low) from err.__cause__
+                    low_in = mode if stored_low else None
+                    raise self._judged(err, ran_before, mode, low_in=low_in) from err.__cause__
 
             return await self._keep_limiters(limiters, change)
 
     def _judged(
-        self, failed: WriteFailed, before: OperationState, *, stored_low: bool = False
+        self,
+        failed: WriteFailed,
+        before: OperationState,
+        mode: ControlMode,
+        *,
+        low_in: ControlMode | None = None,
     ) -> WriteFailed:
         """Say whether the pump may now run below the owner's minimum, by what it was last seen at.
 
         A control mode the owner gave no minimum is someone else's choice, not a fault.
-        ``stored_low`` says that the setpoint stored before the write is below it.
+        ``low_in`` is ``mode``, the one written, if the setpoint it had before was too low.
         """
         now = failed.operation
         if now is None and failed.outcome is WriteOutcome.REJECTED:
@@ -310,22 +323,35 @@ class PumpWriter:
             low = failed.outcome is WriteOutcome.UNKNOWN
         else:
             minimum = self._permissions.modes.get(now.control_mode)
-            if now.control_mode in CURVE_MODES and now.setpoint is not None:
-                low = minimum is not None and stored_low  # what it runs at says nothing
+            if (
+                now.control_mode in CURVE_MODES
+                and now.control_mode in (mode, before.control_mode)
+                and now.setpoint is not None
+            ):
+                # What it runs at says nothing. In the mode from before, it runs as it was left.
+                low = minimum is not None and now.control_mode == low_in
             else:
                 low = minimum is not None and _is_low(now.setpoint, minimum)
         failed.may_be_below_minimum = failed.may_be_below_minimum or low
         return failed
 
     async def _limiters_on(self) -> dict[str, bytes]:
-        """Return the data of each flow limiter that is on, by name ("max", "min")."""
+        """Return the data of each flow limiter that is on, by name ("max", "min").
+
+        One in a layout this library doesn't know can't be put back, so it is left out: that must
+        not keep the owner from changing anything else.
+        """
         found = {}
         if self._pump.profile.controls.flow_limiters:
             for name in ("max", "min"):
+                spec = self._pump.spec(f"{name}_flow_limiter")
                 try:
-                    data = await self._editable(self._pump.spec(f"{name}_flow_limiter"))
+                    data = await self._editable(spec)
                 except NotSupported:
                     continue  # the pump has no such object, so it can't be on
+                except (ObjectVersionError, WriteRefused) as err:
+                    _LOGGER.warning("Can't watch over %s during a change: %s", spec.key, err)
+                    continue
                 if data[1]:
                     found[name] = data
         return found
@@ -333,10 +359,11 @@ class PumpWriter:
     async def _keep_limiters(
         self, limiters: Mapping[str, bytes], change: Callable[[], Coroutine[Any, Any, WriteResult]]
     ) -> WriteResult:
-        """Make a change of control mode, then put back any flow limiter it switched off.
+        """Make a change, then put back a flow limiter that went off.
 
-        An ALPHA HWR lost its maximum flow limiter while its control mode was changed (write test
-        of 2027-01-02). No permission is needed: the owner's limiter only stays as it was.
+        An ALPHA HWR lost its maximum flow limiter during such changes (write test of 2027-01-02),
+        so every change is followed by a look at them. No permission is needed: the owner's limiter
+        only stays as it was.
         """
         if not limiters:
             return await change()
@@ -349,50 +376,71 @@ class PumpWriter:
         try:
             result = await change()
         except WriteFailed as err:
-            try:
-                await self._restore_limiters(limiters)
-            except GrundfosError as lost:
-                _LOGGER.debug("Could not check the flow limiters: %s", lost)
-                err.flow_limiter_may_be_off = True
+            lost = (await self._restore_limiters(limiters))[1]
+            # An unconfirmed change may still come, and take the limiter with it.
+            err.flow_limiter_may_be_off = lost or err.outcome is WriteOutcome.UNKNOWN
             raise
-        try:
-            restored = await self._restore_limiters(limiters)
-        except GrundfosError as err:
-            # Not its text: a Bluetooth error can hold the pump's name or address.
-            _LOGGER.debug("Could not put the flow limiters back: %s", err)
+        restored, lost = await self._restore_limiters(limiters)
+        if lost:
             raise WriteFailed(
-                WriteOutcome.PARTIAL,
-                "the control mode changed, but a flow limiter that was on may be off now "
-                f"({type(err).__name__})",
+                WriteOutcome.LIMITER_LOST,
+                "the change was made, but a flow limiter that was on may be off now",
                 result.operation,
                 flow_limiter_may_be_off=True,
-            ) from err
+            )
         return replace(result, limiters_restored=restored)
 
-    async def _restore_limiters(self, limiters: Mapping[str, bytes]) -> tuple[str, ...]:
-        """Switch on again what is off now; return which. Leaves one somebody changed meanwhile."""
-        if not self._pump.transport.is_connected:
-            await self._pump.transport.connect()
-        restored = []
-        for name, data in limiters.items():
-            spec = self._pump.spec(f"{name}_flow_limiter")
-            now = (await self._pump.get_object(spec)).data
-            if now == data:
-                continue
-            if now != data[:1] + b"\x00" + data[2:]:
-                raise WriteRefused(
-                    RefusalReason.UNEXPECTED_DATA,
-                    f"{spec.key} holds {now.hex(' ')}, not {data.hex(' ')}",
+    async def _restore_limiters(
+        self, limiters: Mapping[str, bytes]
+    ) -> tuple[tuple[str, ...], bool]:
+        """Switch on again what went off; return which, and whether one may still be off.
+
+        A limiter that is on stays as it is, even at another limit: somebody may have set that.
+        """
+        restored: list[str] = []
+        lost = False
+        try:
+            async with asyncio.timeout(LIMITER_TIMEOUT):
+                if not self._pump.transport.is_connected:
+                    await self._pump.transport.connect()
+
+                async def read() -> dict[str, bytes]:
+                    return {
+                        name: (await self._pump.get_object(self._pump.spec(key))).data
+                        for name in limiters
+                        for key in (f"{name}_flow_limiter",)
+                    }
+
+                held = await self._read_until(
+                    read, lambda now: not any(d[1] for d in now.values()), timeout=LIMITER_SETTLING
                 )
-            _require_ready(await self._pump.read_operation())
-            await self._send(spec, data)
-            result = await self._confirm_object(spec, now, data, flag=1)
-            if result.outcome is not WriteOutcome.APPLIED:
-                raise WriteFailed(
-                    WriteOutcome.ADJUSTED, f"{spec.key} holds {result.data.hex(' ')} now"
-                )
-            restored.append(name)
-        return tuple(restored)
+                for name, data in limiters.items():
+                    if held[name][1]:
+                        continue
+                    try:
+                        await self._switch_on_again(name, held[name], data)
+                    except GrundfosError as err:
+                        _LOGGER.debug("Could not put the %s flow limiter back: %s", name, err)
+                        lost = True
+                    else:
+                        restored.append(name)
+        except (GrundfosError, TimeoutError) as err:
+            _LOGGER.debug("Could not check the flow limiters: %s", err)
+            lost = True
+        return tuple(restored), lost
+
+    async def _switch_on_again(self, name: str, now: bytes, data: bytes) -> None:
+        spec = self._pump.spec(f"{name}_flow_limiter")
+        if now != data[:1] + b"\x00" + data[2:]:
+            raise WriteRefused(
+                RefusalReason.UNEXPECTED_DATA,
+                f"{spec.key} holds {now.hex(' ')}, not {data.hex(' ')}",
+            )
+        _require_ready(await self._read_until(self._pump.read_operation, lambda _: True))
+        await self._send(spec, data)
+        result = await self._confirm_object(spec, now, data, flag=1)
+        if result.outcome is not WriteOutcome.APPLIED:
+            raise WriteFailed(WriteOutcome.ADJUSTED, f"{spec.key} holds {result.data.hex(' ')} now")
 
     async def _write_above_minimum(
         self,
@@ -592,22 +640,28 @@ class PumpWriter:
                     f"the pump is in operation mode {before.operation_mode}, not stopped",
                     operation=before,
                 )
-            await self._send_command(command)
-            operation = await self._read_until(
-                self._pump.read_operation,
-                lambda op: op.operation_mode == wanted,
-                timeout=RUN_STATE_TIMEOUT,
-            )
-        if operation.operation_mode != wanted:
-            raise WriteFailed(
-                WriteOutcome.UNKNOWN,
-                f"sent {command.name}; the pump reports operation mode {operation.operation_mode}",
-                operation,
-            )
-        # Not the setpoint: a stopped ALPHA2 GO reports 0 (measured), so any start would differ.
-        same_mode = operation.control_mode == before.control_mode
-        outcome = WriteOutcome.APPLIED if same_mode else WriteOutcome.ADJUSTED
-        return WriteResult(outcome, before, operation)
+
+            async def change() -> WriteResult:
+                await self._send_command(command)
+                operation = await self._read_until(
+                    self._pump.read_operation,
+                    lambda op: op.operation_mode == wanted,
+                    timeout=RUN_STATE_TIMEOUT,
+                )
+                if operation.operation_mode != wanted:
+                    raise WriteFailed(
+                        WriteOutcome.UNKNOWN,
+                        f"sent {command.name}; the pump reports operation mode "
+                        f"{operation.operation_mode}",
+                        operation,
+                    )
+                # Not the setpoint: a stopped ALPHA2 GO reports 0 (measured), so any start would
+                # differ.
+                same_mode = operation.control_mode == before.control_mode
+                outcome = WriteOutcome.APPLIED if same_mode else WriteOutcome.ADJUSTED
+                return WriteResult(outcome, before, operation)
+
+            return await self._keep_limiters(await self._limiters_on(), change)
 
     # -- before the write --------------------------------------------------------------------
 
@@ -855,7 +909,8 @@ async def _finish(write: Coroutine[Any, Any, WriteResult]) -> WriteResult:
         return work.result()
     if (failure := work.exception()) is not None:
         _LOGGER.warning("A cancelled write ended with %s: %s", type(failure).__name__, failure)
-    raise cancelled
+    # The caller sees only the cancellation, or the timeout it becomes: the failure is its cause.
+    raise cancelled from failure
 
 
 def _is_acknowledgement(reply: Telegram) -> bool:
