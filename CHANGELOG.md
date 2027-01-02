@@ -27,9 +27,10 @@ nothing is allowed.
   ALPHA HWR showed it, and an ALPHA3 reads the same way.
 - Changing the control mode could leave a flow limiter off that was on: an ALPHA HWR lost its maximum
   flow limiter that way. The library now watches the limiters after a change of control mode or
-  setpoint, a start and a stop, and switches them on again. `WriteResult.limiters_restored` names them. When one can't be
-  confirmed, you get `WriteFailed` with `flow_limiter_may_be_off`, and the new outcome `LIMITER_LOST`
-  if the change itself was applied. `write-test` checks the limiters after every step.
+  setpoint or a start and switches them on again. After a stop it only watches them, as a write might
+  start the pump. `WriteResult.limiters_restored` names them. When one can't be confirmed, you get
+  `WriteFailed` with `flow_limiter_may_be_off`, and the new outcome `LIMITER_LOST` if the change
+  itself was applied. `write-test` checks the limiters after every step.
 - `write-test` no longer refuses a pump that runs proportional pressure at low flow.
 
 ## [0.9.0b2] - 2026-12-30

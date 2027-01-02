@@ -154,7 +154,8 @@ Only run it when nothing depends on the pump: turn off, and let cool, every heat
 it to carry heat away. The command starts with the full warning, reads the pump, lists each change
 and waits for you to type `TEST`. It moves each setpoint by a twentieth of its range (up
 when it can), tries each control mode, the flow limiters and AutoNight, and with `--include-stop`
-stops and starts the pump. A flow limiter that is on stays on, a little stricter for a moment. It all happens in one go, and you don't have to cut the pump's power.
+stops and starts the pump. A flow limiter that is on stays on, a little stricter for a moment. It all
+happens in one go, and you don't have to cut the pump's power.
 
 If something fails or you press Ctrl-C, it still puts the settings back. If it can't, because the
 pump is out of range for example, it tells you so and `--restore` does it later. The report holds
@@ -220,8 +221,10 @@ How the write methods behave:
 - A constant-flow setpoint past a flow limiter that is on is refused, and so is switching to
   constant flow with such a setpoint stored. Pressure and speed setpoints can't be compared with a
   flow limit; the pump applies its limiter by itself.
-- If a change of control mode or setpoint, a start or a stop switches off a flow limiter that was on, as an ALPHA HWR
-  has done, the library switches it on again. It watches for that for two seconds. `WriteFailed.flow_limiter_may_be_off` says when it couldn't.
+- If a change of control mode or setpoint or a start switches off a flow limiter that was on, as an
+  ALPHA HWR has done, the library switches it on again. It watches for that for two seconds. After a
+  stop it only looks, as a write might start the pump. `WriteFailed.flow_limiter_may_be_off` says when
+  a limiter may be off.
 - In proportional pressure the pump runs at a point on a curve that follows the flow, so
   `read_operation()` gives less than the setpoint. `read_user_setpoint()` gives the setpoint.
 - **A stopped pump stays stopped, even after a power cut** (measured on an ALPHA2 GO, 75 s without

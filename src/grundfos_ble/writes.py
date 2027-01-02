@@ -32,6 +32,7 @@ from grundfos_ble.exceptions import (
     GrundfosError,
     NackError,
     NotSupported,
+    ObjectError,
     ObjectVersionError,
     ProtocolError,
     RefusalReason,
@@ -67,6 +68,8 @@ RUN_STATE_TIMEOUT: Final = 20.0
 full speed about 1 s after a START; another user saw about 13 s (esphome-alpha2go#3)."""
 LIMITER_SETTLING: Final = 2.0
 """Seconds a flow limiter that is on is watched after a change, as the pump may switch it off."""
+LIMITER_TRIES: Final = 2
+"""Times a flow limiter is switched on again before it counts as lost."""
 LIMITER_TIMEOUT: Final = 30.0
 """Most seconds spent on watching the limiters and putting them back, a reconnection included."""
 CONFIRM_INTERVAL: Final = 0.5
@@ -335,52 +338,81 @@ class PumpWriter:
         failed.may_be_below_minimum = failed.may_be_below_minimum or low
         return failed
 
-    async def _limiters_on(self) -> dict[str, bytes]:
+    async def _limiters_on(self, *, must_send: bool = False) -> dict[str, bytes]:
         """Return the data of each flow limiter that is on, by name ("max", "min").
 
         One in a layout this library doesn't know can't be put back, so it is left out: that must
-        not keep the owner from changing anything else.
+        not keep the owner from changing anything else. With ``must_send`` the same goes for one
+        that can't be read: a stop must not fail for it.
         """
-        found = {}
-        if self._pump.profile.controls.flow_limiters:
-            for name in ("max", "min"):
-                spec = self._pump.spec(f"{name}_flow_limiter")
-                try:
-                    data = await self._editable(spec)
-                except NotSupported:
-                    continue  # the pump has no such object, so it can't be on
-                except (ObjectVersionError, WriteRefused) as err:
-                    _LOGGER.warning("Can't watch over %s during a change: %s", spec.key, err)
-                    continue
-                if data[1]:
-                    found[name] = data
+        found: dict[str, bytes] = {}
+        if not self._pump.profile.controls.flow_limiters:
+            return found
+        for name in ("max", "min"):
+            spec = self._pump.spec(f"{name}_flow_limiter")
+            try:
+                data = await self._editable_when_free(spec)
+            except NotSupported:
+                continue  # the pump has no such object, so it can't be on
+            except (ObjectVersionError, WriteRefused) as err:
+                _LOGGER.warning("Can't watch over %s during a change: %s", spec.key, err)
+                continue
+            except ProtocolError as err:
+                if not must_send:
+                    raise
+                _LOGGER.warning("Can't watch over %s during a change: %s", spec.key, err)
+                continue
+            except GrundfosConnectionError as err:
+                if not must_send:
+                    raise
+                _LOGGER.warning("Can't watch over the flow limiters: %s", type(err).__name__)
+                await self._pump.transport.connect()
+                break  # no more time lost on them
+            if data[1]:
+                found[name] = data
         return found
 
+    async def _editable_when_free(self, spec: ObjectSpec) -> bytes:
+        """Read an object about to be patched, once more if the pump was busy."""
+        try:
+            return await self._editable(spec)
+        except ObjectError:
+            await asyncio.sleep(CONFIRM_INTERVAL)
+            return await self._editable(spec)
+
     async def _keep_limiters(
-        self, limiters: Mapping[str, bytes], change: Callable[[], Coroutine[Any, Any, WriteResult]]
+        self,
+        limiters: Mapping[str, bytes],
+        change: Callable[[], Coroutine[Any, Any, WriteResult]],
+        *,
+        stopping: bool = False,
     ) -> WriteResult:
         """Make a change, then put back a flow limiter that went off.
 
         An ALPHA HWR lost its maximum flow limiter during such changes (write test of 2027-01-02),
         so every change is followed by a look at them. No permission is needed: the owner's limiter
-        only stays as it was.
+        only stays as it was. After a stop nothing is written, as that might start the pump.
         """
         if not limiters:
             return await change()
         # Cut short between the two, it would leave the pump without its owner's limiter.
-        return await _finish(self._change_and_restore(limiters, change))
+        return await _finish(self._change_and_restore(limiters, change, write=not stopping))
 
     async def _change_and_restore(
-        self, limiters: Mapping[str, bytes], change: Callable[[], Coroutine[Any, Any, WriteResult]]
+        self,
+        limiters: Mapping[str, bytes],
+        change: Callable[[], Coroutine[Any, Any, WriteResult]],
+        *,
+        write: bool,
     ) -> WriteResult:
         try:
             result = await change()
         except WriteFailed as err:
-            lost = (await self._restore_limiters(limiters))[1]
+            lost = (await self._restore_limiters(limiters, write=write))[1]
             # An unconfirmed change may still come, and take the limiter with it.
             err.flow_limiter_may_be_off = lost or err.outcome is WriteOutcome.UNKNOWN
             raise
-        restored, lost = await self._restore_limiters(limiters)
+        restored, lost = await self._restore_limiters(limiters, write=write)
         if lost:
             raise WriteFailed(
                 WriteOutcome.LIMITER_LOST,
@@ -391,43 +423,67 @@ class PumpWriter:
         return replace(result, limiters_restored=restored)
 
     async def _restore_limiters(
-        self, limiters: Mapping[str, bytes]
+        self, limiters: Mapping[str, bytes], *, write: bool
     ) -> tuple[tuple[str, ...], bool]:
         """Switch on again what went off; return which, and whether one may still be off.
 
-        A limiter that is on stays as it is, even at another limit: somebody may have set that.
+        Each one switched on again is watched again. A limiter that is on stays as it is, even at
+        another limit: somebody may have set that.
         """
-        restored: list[str] = []
-        lost = False
+        tries = dict.fromkeys(limiters, 0)
+        lost: set[str] = set()
         try:
             async with asyncio.timeout(LIMITER_TIMEOUT):
-                if not self._pump.transport.is_connected:
-                    await self._pump.transport.connect()
-
-                async def read() -> dict[str, bytes]:
-                    return {
-                        name: (await self._pump.get_object(self._pump.spec(key))).data
-                        for name in limiters
-                        for key in (f"{name}_flow_limiter",)
-                    }
-
-                held = await self._read_until(
-                    read, lambda now: not any(d[1] for d in now.values()), timeout=LIMITER_SETTLING
-                )
-                for name, data in limiters.items():
-                    if held[name][1]:
-                        continue
-                    try:
-                        await self._switch_on_again(name, held[name], data)
-                    except GrundfosError as err:
-                        _LOGGER.debug("Could not put the %s flow limiter back: %s", name, err)
-                        lost = True
-                    else:
-                        restored.append(name)
+                while watched := [name for name in limiters if name not in lost]:
+                    held = await self._watch_limiters(watched)
+                    off = [name for name in watched if not held[name][1]]
+                    if not off:
+                        break
+                    for name in off:
+                        if not write or tries[name] == LIMITER_TRIES:
+                            lost.add(name)
+                            continue
+                        tries[name] += 1
+                        try:
+                            await self._switch_on_again(name, held[name], limiters[name])
+                        except GrundfosError as err:
+                            _LOGGER.debug("Could not put the %s flow limiter back: %s", name, err)
+                            lost.add(name)
         except (GrundfosError, TimeoutError) as err:
             _LOGGER.debug("Could not check the flow limiters: %s", err)
-            lost = True
-        return tuple(restored), lost
+            lost.update(limiters)
+        return tuple(name for name in limiters if tries[name] and name not in lost), bool(lost)
+
+    async def _watch_limiters(self, names: list[str]) -> dict[str, bytes]:
+        """Read limiters until one is off or :data:`LIMITER_SETTLING` is over; return the last data.
+
+        The last reading has to be a good one, so a busy pump gets as long again to give it.
+        """
+        now = asyncio.get_running_loop().time
+        if not self._pump.transport.is_connected:
+            await self._pump.transport.connect()
+        specs = {name: self._pump.spec(f"{name}_flow_limiter") for name in names}
+        enough = now() + LIMITER_SETTLING
+        reconnected = False
+        while True:
+            try:
+                held = {
+                    name: (await self._pump.get_object(spec)).data for name, spec in specs.items()
+                }
+            except GrundfosConnectionError:
+                if reconnected:
+                    raise
+                reconnected = True
+                await self._pump.transport.connect()
+                enough = now() + LIMITER_SETTLING
+                continue
+            except ProtocolError:
+                if now() >= enough + LIMITER_SETTLING:
+                    raise
+            else:
+                if now() >= enough or not all(data[1] for data in held.values()):
+                    return held
+            await asyncio.sleep(CONFIRM_INTERVAL)
 
     async def _switch_on_again(self, name: str, now: bytes, data: bytes) -> None:
         spec = self._pump.spec(f"{name}_flow_limiter")
@@ -661,7 +717,8 @@ class PumpWriter:
                 outcome = WriteOutcome.APPLIED if same_mode else WriteOutcome.ADJUSTED
                 return WriteResult(outcome, before, operation)
 
-            return await self._keep_limiters(await self._limiters_on(), change)
+            limiters = await self._limiters_on(must_send=True)
+            return await self._keep_limiters(limiters, change, stopping=not running)
 
     # -- before the write --------------------------------------------------------------------
 

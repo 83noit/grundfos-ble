@@ -65,6 +65,7 @@ TURNING_RPM: Final = 500.0
 TURNING_SECONDS: Final = 30.0
 """How long the motor is given to turn: a pump reports that it runs before it does."""
 TURNING_INTERVAL: Final = 1.0
+STARTS = ("start", "start it again", "start it anyway")
 LIMITERS: Final = {"max": True, "min": False}
 
 WARNING: Final = """\
@@ -283,8 +284,8 @@ def reasons_not_to_start(
             )
         if control.flow_setpoint and not _inside_limiters(stored, before):
             reasons.append(
-                "it runs constant flow with a setpoint past a flow limiter that is on; switch that "
-                "off first"
+                "it runs constant flow with a setpoint past a flow limiter that is on, or one "
+                "without a usable limit; switch that off first"
             )
     return reasons
 
@@ -330,7 +331,10 @@ async def _plan_mode(pump: GrundfosPump, before: Snapshot, plan: Plan, mode: Con
     plan.minimums[mode] = stored
     if control.flow_setpoint and not _inside_limiters(stored, before):
         # The library would refuse to put such a setpoint back.
-        plan.skipped.append(f"{mode.name}: its setpoint is past a flow limiter that is on")
+        plan.skipped.append(
+            f"{mode.name}: its setpoint is past a flow limiter that is on, or "
+            "that has no usable limit"
+        )
         return
     if control.limits is None:
         if mode != before.control_mode:
@@ -385,7 +389,14 @@ async def _plan_limiter(pump: GrundfosPump, before: Snapshot, plan: Plan, name: 
         return
     maximum, was_on = LIMITERS[name], bool(raw[1])
     # The library refuses limits that cross, so stay on the right side of the other one.
+    if not _limits_known(before, but=name):
+        plan.skipped.append(f"{name} flow limiter: the other one is on without a usable limit")
+        return
     low, high = _within_limiters(low, high, before, but=name)
+    # A pump that runs constant flow keeps its setpoint inside the limit.
+    running = pump.profile.controls.modes[before.control_mode]
+    if running.flow_setpoint and (flow := _stored(before, running)) is not None:
+        low, high = (max(low, flow), high) if maximum else (low, min(high, flow))
     if was_on:
         target = _tightened(stored, low, high, maximum=maximum)
     elif low <= stored <= high:
@@ -478,9 +489,18 @@ def _within_limiters(
     return low, high
 
 
+def _limits_known(before: Snapshot, *, but: str | None = None) -> bool:
+    """Whether every limiter that is on has a usable limit, leaving out one."""
+    return all(
+        read_f32(before.objects[f"{name}_flow_limiter"], 2) is not None
+        for name in _limiters_on(before)
+        if name != but
+    )
+
+
 def _inside_limiters(flow: float | None, before: Snapshot) -> bool:
     low, high = _within_limiters(0.0, math.inf, before)
-    return flow is not None and low <= flow <= high
+    return flow is not None and _limits_known(before) and low <= flow <= high
 
 
 def _tightened(stored: float, low: float, high: float, *, maximum: bool) -> float | None:
@@ -515,12 +535,15 @@ def _show(mode: int, value: float) -> str:
 # --- The saved settings ---------------------------------------------------------------------------
 
 
-def save(path: Path, address: str, before: Snapshot) -> None:
-    """Save ``before`` so that a later :func:`restore` can put it back. Survives a power loss."""
+def save(path: Path, address: str, before: Snapshot, *, stopped: bool = False) -> None:
+    """Save ``before`` so that a later :func:`restore` can put it back. Survives a power loss.
+
+    ``stopped`` says that the test sent a stop and has not seen the pump start since.
+    """
     partial = path.with_name(path.name + ".tmp")
     try:
         with partial.open("w", encoding="utf-8") as file:
-            json.dump({"address": address, "before": before.to_json()}, file)
+            json.dump({"address": address, "before": before.to_json(), "stopped": stopped}, file)
             file.flush()
             os.fsync(file.fileno())
         partial.replace(path)
@@ -528,12 +551,12 @@ def save(path: Path, address: str, before: Snapshot) -> None:
         partial.unlink(missing_ok=True)
 
 
-def load(path: Path, address: str) -> Snapshot:
-    """Read what :func:`save` wrote; refuse another pump's settings."""
+def load(path: Path, address: str) -> tuple[Snapshot, bool]:
+    """Read what :func:`save` wrote, with ``stopped``; refuse another pump's settings."""
     saved = json.loads(path.read_text(encoding="utf-8"))
     if saved["address"].upper() != address.upper():
         raise WriteRefused(RefusalReason.UNEXPECTED_DATA, f"{path} holds another pump's settings")
-    return Snapshot.from_json(saved["before"])
+    return Snapshot.from_json(saved["before"]), bool(saved.get("stopped", False))
 
 
 # --- Running --------------------------------------------------------------------------------------
@@ -549,6 +572,9 @@ class WriteTest:
         before: Snapshot,
         minimums: Mapping[int, float | None],
         say: Say,
+        *,
+        stopped: bool = False,
+        on_stopped: Callable[[bool], None] = lambda _: None,
     ) -> None:
         self.pump = pump
         self.recorder = recorder
@@ -557,7 +583,11 @@ class WriteTest:
         self.results: list[StepResult] = []
         self.at_rest: str | None = None
         """Set when everything is back but the motor of a pump that may rest stands still."""
-        self._sent_stop = False
+        self._stopped = stopped
+        """Whether a stop may have gone out with no start confirmed since."""
+        self._on_stopped = on_stopped
+        self._seen_off: set[str] = set()
+        """Limiters already reported as off."""
         self._may_still_come = 0.0
         """Seconds to wait before trusting that a write that was not confirmed did nothing."""
         self._writer = PumpWriter(
@@ -575,7 +605,7 @@ class WriteTest:
                 if step.hold:
                     await asyncio.sleep(HOLD_SECONDS)
                     await self._readings()
-                    await self._check_limiters(step)
+                await self._check_limiters(step)
         except Exception as err:
             self._note(
                 StepResult(
@@ -621,7 +651,7 @@ class WriteTest:
         """Whether a motor at rest means the pump is stopped, and it can be started."""
         profile = self.pump.profile
         return (
-            self._sent_stop or not profile.may_rest
+            self._stopped or not profile.may_rest
         ) and Command.START in profile.controls.commands
 
     async def _still_different(self) -> list[str]:
@@ -642,7 +672,11 @@ class WriteTest:
     def watch_for_late_changes(self) -> None:
         """Make :meth:`put_back` wait as after a stop that was not confirmed."""
         self._may_still_come = LATE_STOP_SECONDS
-        self._sent_stop = True
+
+    def _note_stopped(self, stopped: bool) -> None:
+        if stopped != self._stopped:
+            self._stopped = stopped
+            self._on_stopped(stopped)
 
     async def source_change(self) -> str | None:
         """Say who controls the pump now, if that changed since the start."""
@@ -674,6 +708,8 @@ class WriteTest:
         for name, maximum in LIMITERS.items():
             if differs(f"{name}_flow_limiter"):
                 raw = before.objects[f"{name}_flow_limiter"]
+                if raw[1] and not now.objects[f"{name}_flow_limiter"][1]:
+                    self._found_off(name, "at the end")
                 await self._back(
                     Step(
                         f"{name} flow limiter back",
@@ -730,7 +766,9 @@ class WriteTest:
 
     async def _do(self, step: Step) -> None:
         self.recorder.label = step.label
-        self._sent_stop = self._sent_stop or step.label == "stop"
+        was_stopped = self._stopped
+        if step.label == "stop":
+            self._note_stopped(True)
         first = len(self.recorder.timings)
         uncertain: GrundfosError | None = None
         # Until it is confirmed: a write cut short, by a cancellation too, may still show later.
@@ -741,6 +779,8 @@ class WriteTest:
         try:
             result = await step.write(self._writer)
             ok = result.outcome in (WriteOutcome.APPLIED, WriteOutcome.UNCHANGED)
+            if step.label in STARTS and result.outcome is not WriteOutcome.UNCHANGED:
+                self._note_stopped(False)
             text = str(result.outcome)
             if result.outcome is WriteOutcome.ADJUSTED and result.operation is not None:
                 op = result.operation
@@ -749,6 +789,7 @@ class WriteTest:
                 text += f" (it switched the {name} flow limiter off; on again)"
             shared = text
         except (WriteRefused, NotSupported) as err:
+            self._note_stopped(was_stopped)
             ok, text = False, f"not sent: {err}"
             shared = f"not sent: {_shared(err)}"
         except WriteFailed as err:
@@ -756,6 +797,8 @@ class WriteTest:
             shared = f"{err.outcome}: {_shared(err)}"
             if err.outcome is WriteOutcome.UNKNOWN:
                 uncertain = err
+            elif err.outcome is WriteOutcome.REJECTED:
+                self._note_stopped(was_stopped)
         except GrundfosError as err:
             ok, text, shared, uncertain = False, f"{type(err).__name__}: {err}", _shared(err), err
         if uncertain is None:
@@ -788,8 +831,14 @@ class WriteTest:
         self.recorder.label = "flow limiters"
         for name in _limiters_on(self.before):
             if not (await self.pump.get_object(self.pump.spec(f"{name}_flow_limiter"))).data[1]:
-                text = f"{name} flow limiter is off, it was on"
-                self._note(StepResult(f"after {step.label}", False, text, text))
+                self._found_off(name, f"after {step.label}")
+
+    def _found_off(self, name: str, when: str) -> None:
+        """Fail the test once for a limiter that the pump switched off."""
+        if name not in self._seen_off:
+            self._seen_off.add(name)
+            text = f"{name} flow limiter is off, it was on"
+            self._note(StepResult(when, False, text, text))
 
     async def _link_up(self) -> None:
         if not self.pump.transport.is_connected:
@@ -900,7 +949,14 @@ async def run_write_test(
         return await finish(False, "Not tested: the settings moved while waiting.", *changed)
 
     save(saved, address, before)
-    test = WriteTest(pump, recorder, before, plan.minimums, say)
+    test = WriteTest(
+        pump,
+        recorder,
+        before,
+        plan.minimums,
+        say,
+        on_stopped=lambda stopped: save(saved, address, before, stopped=stopped),
+    )
     interrupted = False
     try:
         await test.run(plan)
@@ -943,11 +999,15 @@ async def run_write_test(
 async def restore(recorder: Recorder, address: str, report: Path, *, say: Say, ask: Ask) -> bool:
     """Put back what a write test that was cut short left changed. True when it is all back."""
     saved = saved_settings(report)
-    before = load(saved, address)
+    before, stopped = load(saved, address)
     pump = GrundfosPump(recorder)
     await pump.read_identity(strings=False)
     now, _ = await take_snapshot(pump)
     changed = before.differences(now)
+    if stopped and not _turning(speed := (await pump.read_measurements()).speed_rpm):
+        changed.append(f"the motor isn't turning ({_rpm(speed)}), and the test had stopped it")
+    else:
+        stopped = False  # it was started since; one that rests now does so by itself
     if changed:
         say("Different from before the test:")
         for line in changed:
@@ -962,7 +1022,7 @@ async def restore(recorder: Recorder, address: str, report: Path, *, say: Say, a
         for mode, control in pump.profile.controls.modes.items()
         if control.setpoint is None or _stored(before, control) is not None
     }
-    test = WriteTest(pump, recorder, before, minimums, say)
+    test = WriteTest(pump, recorder, before, minimums, say, stopped=stopped)
     # Nobody knows how long ago the test was cut short, or what it had just sent.
     test.watch_for_late_changes()
     wrong, _ = await _put_back_whatever_happens(test, say, _how_to_restore(address, report))

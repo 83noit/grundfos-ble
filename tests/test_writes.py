@@ -15,6 +15,7 @@ from grundfos_ble.exceptions import (
     GrundfosError,
     NotSupported,
     RefusalReason,
+    RequestTimeout,
     WriteFailed,
     WriteRefused,
 )
@@ -1546,3 +1547,89 @@ async def test_a_limiter_lost_by_a_stop_is_told(sim, pump, limited) -> None:
     assert failed.value.outcome is WriteOutcome.LIMITER_LOST
     assert failed.value.operation.operation_mode == 1
     assert [name for name, _ in sim.sets] == ["STOP"]
+
+
+@pytest.mark.parametrize("running", [True, False])
+@pytest.mark.parametrize("fault", ["busy", "silent"])
+async def test_a_limiter_that_cannot_be_read_does_not_keep_the_pump_running(
+    sim, pump, limited, fault, running
+) -> None:
+    _set_running(sim, operation=int(running))
+    get = sim._get
+
+    def bad(ref: str) -> bytes:
+        if ref != "86/600":
+            return get(ref)
+        if fault == "busy":
+            return b"\x02"
+        raise RequestTimeout("silent")
+
+    sim._get = bad
+    await (pump.start() if running else pump.stop())
+    assert [name for name, _ in sim.sets] == ["START" if running else "STOP"]
+
+
+async def test_nothing_is_written_after_a_stop_that_was_not_confirmed(sim, pump, limited) -> None:
+    sim.ignore.add("STOP")
+    get = sim._get
+
+    def dropped(ref: str) -> bytes:
+        if ref == "86/600" and sim.sets:
+            sim.put(ref, limited[:1] + b"\x00" + limited[2:])
+        return get(ref)
+
+    sim._get = dropped
+    with pytest.raises(WriteFailed) as failed:
+        await pump.stop()
+    assert failed.value.outcome is WriteOutcome.UNKNOWN
+    assert failed.value.flow_limiter_may_be_off
+    assert [name for name, _ in sim.sets] == ["STOP"]
+
+
+async def test_a_busy_last_look_at_the_limiter_is_repeated(sim, pump, limited, monkeypatch) -> None:
+    monkeypatch.setattr("grundfos_ble.writes.LIMITER_SETTLING", 0.05)
+    sim.mode_drops_limiters = False
+    get, since = sim._get, []
+
+    def busy(ref: str) -> bytes:
+        if ref == "86/600" and sim.sets:
+            since.append(asyncio.get_running_loop().time())
+            if 0.03 < since[-1] - since[0] < 0.07:  # around the end of the watch
+                return b"\x02"
+        return get(ref)
+
+    sim._get = busy
+    assert (await pump.set_control_mode(CP)).outcome is WriteOutcome.APPLIED
+
+
+@pytest.mark.parametrize(("times", "kept"), [(2, True), (3, False)])
+async def test_a_limiter_that_goes_off_again_is_seen(sim, pump, limited, times, kept) -> None:
+    sim.mode_drops_limiters = False
+    get, dropped = sim._get, 0
+
+    def drop(ref: str) -> bytes:
+        nonlocal dropped
+        written = [to for to, _ in sim.sets].count("86/600")
+        due = ref == "86/600" and sim.sets and dropped == written and dropped < times
+        if due and sim.data(ref)[1] and (written == 0 or reads_since_write() > 2):
+            dropped += 1
+            sim.put(ref, limited[:1] + b"\x00" + limited[2:])
+        return get(ref)
+
+    seen = {"writes": 0, "reads": 0}
+
+    def reads_since_write() -> int:
+        writes = len(sim.sets)
+        if writes != seen["writes"]:
+            seen.update(writes=writes, reads=0)
+        seen["reads"] += 1
+        return seen["reads"]
+
+    sim._get = drop
+    if kept:
+        assert (await pump.set_control_mode(CP)).limiters_restored == ("max",)
+        assert sim.data("86/600") == limited
+    else:
+        with pytest.raises(WriteFailed) as failed:
+            await pump.set_control_mode(CP)
+        assert failed.value.outcome is WriteOutcome.LIMITER_LOST

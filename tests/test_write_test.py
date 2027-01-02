@@ -909,3 +909,86 @@ async def test_a_resting_model_the_test_stopped_is_started_by_its_motor(sim, run
     assert not await run.test()
     assert [ref for ref, _ in sim.sets][-1] == "START"
     assert "Every setting is as it was" in run.text
+
+
+def _constant_flow(sim: SimulatedPump, flow: float, limit: bytes) -> None:
+    raw = sim.data("86/600")
+    sim.put("86/600", raw[:1] + b"\x01" + limit + raw[6:])
+    _set(sim, "86/40", flow / 3600)
+    sim.put("86/10", sim.data("86/10")[:2] + b"\x08" + sim.data("86/10")[3:])
+    sim._run()
+
+
+async def test_constant_flow_with_a_limiter_without_a_limit_is_not_tested(sim, run) -> None:
+    _constant_flow(sim, 1.5, bytes.fromhex("7fffffff"))
+    assert not await run.test()
+    assert "switch that off first" in run.text
+    assert sim.sets == []
+
+
+@pytest.mark.parametrize("flow", [1.5, 1.98])
+async def test_a_limit_stays_past_the_constant_flow_that_runs(sim, run, flow) -> None:
+    _constant_flow(sim, flow, encode_f32(2.0 / 3600))
+    before = state(sim)
+    assert await run.test(), run.text
+    assert state(sim) == before
+    limits = [read_f32(data, 2) * 3600 for ref, data in sim.sets if ref == "86/600"]
+    assert len(limits) == 2
+    assert all(limit >= flow for limit in limits)
+
+
+async def test_a_limiter_lost_at_the_last_step_is_no_pass(sim, run) -> None:
+    _limited(sim)
+    sim.mode_drops_limiters = False
+
+    def drop(data: bytes) -> bytes:
+        if not data[1]:
+            raw = sim.data("86/600")
+            sim.put("86/600", raw[:1] + b"\x00" + raw[2:])
+        return data
+
+    sim.alter["86/601"] = drop
+    assert not await run.test(include_stop=False)
+    assert "max flow limiter is off, it was on" in run.text
+    assert sim.data("86/600")[1] == 1
+
+
+async def _cut_short(sim: SimulatedPump, run: Run, *, stopped: bool) -> None:
+    alpha_hwr(sim)
+    held, _ = await take_snapshot(GrundfosPump(sim, alpha2go.ALPHA_HWR))
+    save(saved_settings(run.report), ADDRESS, held, stopped=stopped)
+    started = lambda: "START" in [ref for ref, _ in sim.sets]  # noqa: E731
+    sim._turns = started
+
+
+async def test_a_resting_pump_the_test_did_not_stop_is_not_started(sim, run) -> None:
+    await _cut_short(sim, run, stopped=False)
+    assert await run.restore()
+    assert sim.sets == []
+
+
+@pytest.mark.parametrize("answer", ["RESTORE", "no"])
+async def test_a_pump_the_test_stopped_is_started_after_asking(sim, run, answer) -> None:
+    await _cut_short(sim, run, stopped=True)
+    asked = []
+
+    async def ask(prompt: str) -> str:
+        asked.append(prompt)
+        return answer
+
+    run.ask = ask
+    assert await run.restore() is (answer == "RESTORE")
+    assert len(asked) == 1
+    assert [ref for ref, _ in sim.sets] == (["START"] if answer == "RESTORE" else [])
+
+
+async def test_the_settings_file_says_whether_the_pump_was_stopped(sim, run, monkeypatch) -> None:
+    saved = []
+
+    def spy(path: Path, address: str, before: Snapshot, *, stopped: bool = False) -> None:
+        saved.append(stopped)
+        save(path, address, before, stopped=stopped)
+
+    monkeypatch.setattr("grundfos_ble.write_test.save", spy)
+    assert await run.test()
+    assert saved == [False, True, False]
