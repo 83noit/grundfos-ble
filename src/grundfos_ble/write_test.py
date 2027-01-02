@@ -280,8 +280,11 @@ def reasons_not_to_start(
                 f"it runs at {before.setpoint} while {stored} is stored for that control mode, so "
                 "it could not be put back"
             )
-        if control.flow_setpoint and _limiters_on(before):
-            reasons.append("it runs constant flow with a flow limiter on; switch that off first")
+        if control.flow_setpoint and not _inside_limiters(stored, before):
+            reasons.append(
+                "it runs constant flow with a setpoint past a flow limiter that is on; switch that "
+                "off first"
+            )
     return reasons
 
 
@@ -289,17 +292,14 @@ async def make_plan(pump: GrundfosPump, before: Snapshot, *, include_stop: bool)
     """Decide the steps from what the pump holds and allows. Reads only."""
     plan = Plan()
     controls = pump.profile.controls
-    limiters_on = _limiters_on(before)
     # The mode the pump runs goes first, so that what it is used in is tested the longest way.
     for mode in sorted(controls.modes, key=lambda m: m != before.control_mode):
-        await _plan_mode(pump, before, plan, ControlMode(mode), limited=bool(limiters_on))
+        await _plan_mode(pump, before, plan, ControlMode(mode))
     running = ControlMode(before.control_mode)
     plan.steps.append(
         Step(f"back to {running.name}", lambda w: w.set_control_mode(running, force=False))
     )
-    if controls.flow_limiters and limiters_on:
-        plan.skipped.append(f"flow limiters: already in use ({', '.join(limiters_on)})")
-    elif controls.flow_limiters:
+    if controls.flow_limiters:
         for name in LIMITERS:
             await _plan_limiter(pump, before, plan, name)
     if controls.autonight:
@@ -315,9 +315,7 @@ async def make_plan(pump: GrundfosPump, before: Snapshot, *, include_stop: bool)
     return plan
 
 
-async def _plan_mode(
-    pump: GrundfosPump, before: Snapshot, plan: Plan, mode: ControlMode, *, limited: bool
-) -> None:
+async def _plan_mode(pump: GrundfosPump, before: Snapshot, plan: Plan, mode: ControlMode) -> None:
     control = pump.profile.controls.modes[mode]
     if control.setpoint is None:
         plan.minimums[mode] = None
@@ -329,8 +327,9 @@ async def _plan_mode(
         plan.skipped.append(f"{mode.name}: the pump holds no setpoint for it")
         return
     plan.minimums[mode] = stored
-    if control.flow_setpoint and limited:
-        plan.skipped.append(f"{mode.name}: a flow limiter is in use")
+    if control.flow_setpoint and not _inside_limiters(stored, before):
+        # The library would refuse to put such a setpoint back.
+        plan.skipped.append(f"{mode.name}: its setpoint is past a flow limiter that is on")
         return
     if control.limits is None:
         if mode != before.control_mode:
@@ -346,7 +345,10 @@ async def _plan_mode(
     except NotSupported:
         plan.skipped.append(f"{mode.name}: the pump did not give its setpoint's range")
         return
-    target = _moved(stored, limits["min"], limits["max"])
+    low, high = limits["min"], limits["max"]
+    if control.flow_setpoint and low is not None and high is not None:
+        low, high = _within_limiters(low, high, before)
+    target = _moved(stored, low, high)
     if target is None:
         plan.skipped.append(f"{mode.name}: its setpoint is outside the pump's own range")
         return
@@ -376,11 +378,39 @@ async def _plan_limiter(pump: GrundfosPump, before: Snapshot, plan: Plan, name: 
         plan.skipped.append(f"{name} flow limiter: the pump did not give its range")
         return
     stored = read_f32(raw, 2)
-    target = _moved(stored, allowed["lower_m3s"], allowed["upper_m3s"])
-    if stored is None or target is None:
+    low, high = allowed["lower_m3s"], allowed["upper_m3s"]
+    if stored is None or low is None or high is None or not low <= stored <= high:
         plan.skipped.append(f"{name} flow limiter: its limit is outside the pump's own range")
         return
-    maximum, limit = LIMITERS[name], target * SECONDS_PER_HOUR
+    maximum, was_on = LIMITERS[name], bool(raw[1])
+    # The library refuses limits that cross, so stay on the right side of the other one.
+    low, high = _within_limiters(low, high, before, but=name)
+    if was_on:
+        target = _tightened(stored, low, high, maximum=maximum)
+    elif low <= stored <= high:
+        target = _moved(stored, low, high)
+    else:
+        target = (low + high) / 2 if low < high else None
+    if target is None:
+        plan.skipped.append(f"{name} flow limiter: no other limit is possible")
+        return
+    limit = target * SECONDS_PER_HOUR
+    if was_on:
+        # It stays on: switched off, even for a moment, it would not protect what it is there for.
+        plan.steps += [
+            Step(
+                f"{name} flow limiter, on already, at {limit:.3g} m³/h",
+                lambda w: w.set_flow_limiter(maximum=maximum, enabled=True, limit_m3h=limit),
+            ),
+            Step(
+                f"{name} flow limiter back to {stored * SECONDS_PER_HOUR:.3g} m³/h",
+                lambda w: w.set_flow_limiter(
+                    maximum=maximum, enabled=True, limit_m3h=stored * SECONDS_PER_HOUR
+                ),
+                hold=False,
+            ),
+        ]
+        return
     plan.steps += [
         Step(
             f"{name} flow limiter on at {limit:.3g} m³/h",
@@ -436,6 +466,31 @@ def _limiters_on(before: Snapshot) -> list[str]:
     ]
 
 
+def _within_limiters(
+    low: float, high: float, before: Snapshot, *, but: str | None = None
+) -> tuple[float, float]:
+    """Narrow a range of flows (m³/s) to what the limiters that are on allow, leaving out one."""
+    for name in _limiters_on(before):
+        if name == but or (limit := read_f32(before.objects[f"{name}_flow_limiter"], 2)) is None:
+            continue
+        low, high = (low, min(high, limit)) if LIMITERS[name] else (max(low, limit), high)
+    return low, high
+
+
+def _inside_limiters(flow: float | None, before: Snapshot) -> bool:
+    low, high = _within_limiters(0.0, math.inf, before)
+    return flow is not None and low <= flow <= high
+
+
+def _tightened(stored: float, low: float, high: float, *, maximum: bool) -> float | None:
+    """Return a limit a step stricter than one in use, so that it still protects, or None."""
+    step = STEP * (high - low)
+    target = stored - step if maximum else stored + step
+    if not low <= target <= high:
+        target = (stored + (low if maximum else high)) / 2
+    return target if low <= target <= high and not _same(target, stored) else None
+
+
 def _same(one: float | None, other: float | None) -> bool:
     if one is None or other is None:
         return one is other
@@ -447,9 +502,8 @@ def _moved(value: float | None, low: Any, high: Any) -> float | None:  # noqa: A
     if value is None or low is None or high is None or not low <= value <= high:
         return None
     step = STEP * (high - low)
-    if step <= 0:
-        return None
-    return float(value + step if value + step <= high else value - step)
+    target = float(value + step if value + step <= high else value - step)
+    return None if step <= 0 or _same(target, value) else target
 
 
 def _show(mode: int, value: float) -> str:

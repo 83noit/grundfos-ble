@@ -169,13 +169,50 @@ async def test_a_change_while_waiting_stops_it(sim, run) -> None:
     assert sim.sets == []
 
 
-async def test_a_limiter_in_use_is_left_alone(sim, run) -> None:
+@pytest.mark.parametrize("drops", [False, True])
+@pytest.mark.parametrize(("ref", "other"), [("86/600", "86/601"), ("86/601", "86/600")])
+async def test_a_limiter_in_use_is_made_stricter_and_stays_on(sim, run, ref, other, drops) -> None:
+    raw = sim.data(ref)
+    sim.put(ref, raw[:1] + b"\x01" + raw[2:])
+    _set(sim, "86/40", 1.5 / 3600)  # constant flow fits between the limits of both
+    sim.mode_drops_limiters = drops
+    before = state(sim)
+    assert await run.test(), run.text
+    assert state(sim) == before
+    written = [data for to, data in sim.sets if to == ref]
+    assert all(data[1] for data in written)
+    limit, limits = read_f32(raw, 2), {read_f32(data, 2) for data in written}
+    assert len(limits) == 2
+    assert all(tried <= limit if ref == "86/600" else tried >= limit for tried in limits)
+    flows = [read_f32(data, 2) for to, data in sim.sets if to == "86/40"]
+    assert len(flows) == 2
+    assert all(flow <= limit if ref == "86/600" else flow >= limit for flow in flows)
+    assert {data[1] for to, data in sim.sets if to == other} == {0, 1}
+
+
+async def test_a_low_maximum_limit_is_tested_as_on_an_alpha_hwr(sim, run) -> None:
+    alpha_hwr(sim)  # the values of a 15-29: 0.2725 and 0.2271 m³/h
+    raw = sim.data("86/600")
+    sim.put("86/600", raw[:1] + b"\x01" + bytes.fromhex("389ec58d") + raw[6:])
+    _set(sim, "86/40", 0.2271 / 3600)
+    for ref in ("86/620", "86/621"):
+        sim.put(ref, sim.data(ref)[:1] + bytes.fromhex("38044f4b3a35ed8d"))
+    low = sim.data("86/39")
+    sim.put("86/39", low[:4] + encode_f32(0.1136 / 3600) + low[8:])
+    before = state(sim)
+    assert await run.test(), run.text
+    assert state(sim) == before
+    assert {"86/40", "86/600", "86/601"} <= {ref for ref, _ in sim.sets}
+    assert "left out" not in run.text.split("changes, one after")[1].split("Checking")[0]
+
+
+async def test_constant_flow_past_a_limiter_is_left_out(sim, run) -> None:
     raw = sim.data("86/600")
     sim.put("86/600", raw[:1] + b"\x01" + raw[2:])
-    before = state(sim)
-    assert await run.test()
-    assert state(sim) == before
-    assert not {"86/600", "86/601", "86/40"} & {ref for ref, _ in sim.sets}
+    _set(sim, "86/40", 2.6 / 3600)
+    assert await run.test(), run.text
+    assert "its setpoint is past a flow limiter that is on" in run.text
+    assert "86/40" not in {ref for ref, _ in sim.sets}
 
 
 FAULTS = {
@@ -464,7 +501,7 @@ def _set(sim: SimulatedPump, ref: str, value: float) -> None:
     sim._run()
 
 
-async def test_constant_flow_under_a_limiter_is_not_tested(sim, run) -> None:
+async def test_running_constant_flow_past_a_limiter_is_not_tested(sim, run) -> None:
     raw = sim.data("86/600")
     sim.put("86/600", raw[:1] + b"\x01" + raw[2:])
     sim.put("86/10", sim.data("86/10")[:2] + b"\x08" + sim.data("86/10")[3:])

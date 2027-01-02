@@ -14,6 +14,11 @@ nothing is allowed.
 
 - Changing an ALPHA HWR's control mode, setpoints and flow limiters, and starting and stopping it.
 
+### Changed
+
+- `write-test` also tries constant flow and the flow limiters when a limiter is on. It makes that
+  limiter a little stricter for a moment and never switches it off, and keeps constant flow inside it.
+
 ### Fixed
 
 - Changing the proportional-pressure setpoint reported "below the minimum allowed" and went back to

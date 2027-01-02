@@ -154,7 +154,7 @@ Only run it when nothing depends on the pump: turn off, and let cool, every heat
 it to carry heat away. The command starts with the full warning, reads the pump, lists each change
 and waits for you to type `TEST`. It moves each setpoint by a twentieth of its range (up
 when it can), tries each control mode, the flow limiters and AutoNight, and with `--include-stop`
-stops and starts the pump. It all happens in one go, and you don't have to cut the pump's power.
+stops and starts the pump. A flow limiter that is on stays on, a little stricter for a moment. It all happens in one go, and you don't have to cut the pump's power.
 
 If something fails or you press Ctrl-C, it still puts the settings back. If it can't, because the
 pump is out of range for example, it tells you so and `--restore` does it later. The report holds
