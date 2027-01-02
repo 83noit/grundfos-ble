@@ -1,0 +1,47 @@
+# Recorded from an ALPHA HWR 15-29 SF/T 115V 9H (family 52 type 7) on 2027-01-02, in one read-only
+# Home Assistant poll. Pump software 92601618V04.01.01.02200, BLE software 92811431V06.00.01.00001. No
+# identity or pairing traffic. State: constant curve at 3671 rpm, held back by its maximum flow limiter.
+
+# Process values (93/290)
+> 27 07 e7 f8 0a 03 5d 01 22 62 7c
+< 24 2f f8 e7 0a 2b 00 02 35 02 00 00 24 38 9c d9 8a 46 81 02 74 7f ff ff ff 7f ff ff ff 7f ff ff ff 7f ff ff ff 3e 89 db 32 3f d7 98 4f 3f 29 9f 0f 7b 01
+
+# Motor state (87/69), object type 256, version 2
+> 27 07 e7 f8 0a 03 57 00 45 8a cd
+< 24 34 f8 e7 0a 30 00 01 00 02 00 00 29 42 ee e5 aa 43 27 d6 00 3d b5 ba 8f 40 ba 0b 40 40 bc c3 00 45 2c 01 34 7f ff ff ff 7f ff ff ff 00 00 00 00 00 00 00 00 00 99 17
+
+# Operation (86/8)
+> 27 07 e7 f8 0a 03 56 00 08 24 94
+< 24 12 f8 e7 0a 0e 00 01 2f 01 00 00 07 01 00 02 45 65 70 00 2d f9
+
+# Alarms (88/0)
+> 27 07 e7 f8 0a 03 58 00 00 be 9d
+< 24 0d f8 e7 0a 09 00 02 3a 01 00 00 02 00 00 dc 50
+
+# Warnings (88/11)
+> 27 07 e7 f8 0a 03 58 00 0b 0f f6
+< 24 0d f8 e7 0a 09 00 02 3a 01 00 00 02 00 00 dc 50
+
+# Maximum flow limiter (86/600), on at 0.2725 m3/h (1.2 gpm)
+> 27 07 e7 f8 0a 03 56 02 58 18 03
+< 24 1d f8 e7 0a 19 00 03 7f 01 00 00 12 01 01 38 9e c5 8d 3f 19 99 9a 3f cc cc cd 3e cc cc cd c4 8a
+
+# Minimum flow limiter (86/601), off
+> 27 07 e7 f8 0a 03 56 02 59 08 22
+< 24 1d f8 e7 0a 19 00 03 7f 01 00 00 12 02 00 39 25 63 1d 3f 19 99 9a 3f cc cc cd 3e cc cc cd 5d 10
+
+# Statistics (93/1)
+> 27 07 e7 f8 0a 03 5d 00 01 45 4c
+< 24 27 f8 e7 0a 23 00 00 f8 02 00 00 1c 00 00 01 1e 00 00 00 01 00 08 3a 85 00 00 0e b9 00 00 0e b9 00 00 00 38 00 14 91 e5 61 df
+
+# Temperatures (93/300)
+> 27 07 e7 f8 0a 03 5d 01 2c 83 b2
+< 24 18 f8 e7 0a 14 00 02 16 02 00 00 0d 42 3f e6 6d 42 3f 7e 54 42 3b 80 ed 01 70 f0
+
+# Energy (87/1)
+> 27 07 e7 f8 0a 03 57 00 01 82 8d
+< 24 25 f8 e7 0a 21 00 00 e8 01 00 00 1a 41 48 e8 d4 48 28 f0 00 40 bb 08 40 00 01 40 bb 08 40 41 48 e8 d4 48 28 f0 00 7f f6
+
+# Constant-curve setpoint (86/14)
+> 27 07 e7 f8 0a 03 56 00 0e 44 52
+< 24 1d f8 e7 0a 19 00 01 2e 01 00 00 12 00 ff 45 65 70 00 3f 80 00 00 3f 80 00 00 3f 80 00 00 d1 43

@@ -135,3 +135,24 @@ def test_motor_state_versions_share_one_layout(path: Path) -> None:
     assert isinstance(power, float)
     assert isinstance(current, float)
     assert 0.6 < power / (grid * current) <= 1  # a power factor
+
+
+async def test_a_15_29_held_back_by_its_flow_limiter() -> None:
+    transport = ReplayTransport(load_fixture(RECORDING.with_name("captured-2027-01-02.hex")))
+    await transport.connect()
+    pump = GrundfosPump(transport, ALPHA_HWR)
+    m = await pump.read_measurements()
+    assert m.flow_m3h == pytest.approx(0.269, abs=0.001)
+    assert m.head_m == pytest.approx(1.684, abs=0.001)
+    assert m.power_w == pytest.approx(5.81, abs=0.01)
+    operation = await pump.read_operation()
+    assert (operation.control_mode, operation.setpoint) == (ControlMode.CONSTANT_CURVE, 3671.0)
+    # The limiter slows the motor; the setpoint it reports stays the one that was asked.
+    assert m.speed_rpm == pytest.approx(2752, abs=1)
+    maximum, minimum = await pump.read_flow_limiters()
+    assert maximum.enabled
+    assert maximum.limit_m3h == pytest.approx(0.2725, abs=0.0001)
+    assert not minimum.enabled
+    assert (await pump.read_temperatures()).media_c == pytest.approx(48.0, abs=0.1)
+    assert (await pump.read_statistics()).start_count == 286
+    assert await pump.read_energy_kwh() == pytest.approx(0.907, abs=0.001)
