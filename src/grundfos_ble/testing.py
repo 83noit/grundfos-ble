@@ -21,7 +21,7 @@ from grundfos_ble.exceptions import (
     UnexpectedReply,
 )
 from grundfos_ble.genibus.apdu import Apdu, DataClass, Operation
-from grundfos_ble.genibus.objects import ObjectHeader, encode_f32
+from grundfos_ble.genibus.objects import ObjectHeader, encode_f32, read_f32
 from grundfos_ble.genibus.telegram import (
     BLE_MASTER_ADDRESS,
     BLE_PUMP_ADDRESS,
@@ -206,6 +206,7 @@ def busy_reply() -> bytes:
 
 RUNNING, MODE_REQUEST = "86/8", "86/10"
 NIGHT = 104
+PROPORTIONAL = 1
 SETPOINT_OF = {0: "86/16", 1: "86/18", 2: "86/14", 8: "86/40"}
 
 
@@ -258,6 +259,8 @@ class SimulatedPump:
     """Refuse every new connection."""
     run_at: float | None = None
     """Run at this setpoint whatever is stored, as an active flow limiter does."""
+    on_curve: float = 1.0
+    """The share of a proportional-pressure setpoint it runs at, less than 1 at low flow."""
     busy_reads: int = 0
     """How many GETs after a SET answer BUSY."""
     drop_reads: int = 0
@@ -463,6 +466,8 @@ class SimulatedPump:
         setpoint = running[3:7]
         if mode in SETPOINT_OF:
             setpoint = self.data(SETPOINT_OF[mode])[2:6]
+            if mode == PROPORTIONAL and (stored := read_f32(setpoint, 0)) is not None:
+                setpoint = encode_f32(stored * self.on_curve)
         if self.run_at is not None:
             setpoint = encode_f32(self.run_at)
         self.put(RUNNING, running[:2] + bytes((mode,)) + setpoint)

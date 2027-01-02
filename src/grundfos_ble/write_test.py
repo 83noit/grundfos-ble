@@ -34,6 +34,7 @@ from grundfos_ble.exceptions import (
 from grundfos_ble.genibus.objects import read_f32
 from grundfos_ble.pump import GrundfosPump
 from grundfos_ble.registry.alpha2go import (
+    CURVE_MODES,
     SECONDS_PER_HOUR,
     Command,
     ControlMode,
@@ -105,7 +106,8 @@ class Snapshot:
     operation_mode: int
     control_source: int
     setpoint: float | None
-    """What it runs at, in wire units. None when the pump picks it itself (AUTOADAPT)."""
+    """What it runs at, in wire units. None when the pump picks it itself (AUTOADAPT), or when it
+    follows the flow (proportional pressure)."""
     objects: Mapping[str, bytes]
     """The raw data of the setpoints, limiters and AutoNight, by object key."""
 
@@ -234,7 +236,11 @@ async def take_snapshot(pump: GrundfosPump) -> tuple[Snapshot, list[str]]:
             missing.append(spec.key)
     operation = await pump.read_operation()
     control = controls.modes.get(operation.control_mode)
-    fixed = control is not None and control.setpoint is not None
+    fixed = (
+        control is not None
+        and control.setpoint is not None
+        and operation.control_mode not in CURVE_MODES
+    )
     return (
         Snapshot(
             operation.control_mode,
@@ -269,7 +275,7 @@ def reasons_not_to_start(
         stored = _stored(before, control)
         if stored is None:
             reasons.append("the setpoint it runs at can't be read, so it could not be put back")
-        elif not _same(stored, before.setpoint):
+        elif before.control_mode not in CURVE_MODES and not _same(stored, before.setpoint):
             reasons.append(
                 f"it runs at {before.setpoint} while {stored} is stored for that control mode, so "
                 "it could not be put back"

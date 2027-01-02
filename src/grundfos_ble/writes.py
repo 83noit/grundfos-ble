@@ -42,6 +42,7 @@ from grundfos_ble.genibus.apdu import Ack
 from grundfos_ble.genibus.objects import ObjectStatus
 from grundfos_ble.genibus.telegram import Telegram
 from grundfos_ble.registry.alpha2go import (
+    CURVE_MODES,
     SECONDS_PER_HOUR,
     Command,
     ControlMode,
@@ -279,12 +280,15 @@ class PumpWriter:
             try:
                 return await (_finish(write) if too_low else write)
             except WriteFailed as err:
-                raise self._judged(err, before) from err.__cause__
+                raise self._judged(err, before, stored_low=stored_low) from err.__cause__
 
-    def _judged(self, failed: WriteFailed, before: OperationState) -> WriteFailed:
+    def _judged(
+        self, failed: WriteFailed, before: OperationState, *, stored_low: bool = False
+    ) -> WriteFailed:
         """Say whether the pump may now run below the owner's minimum, by what it was last seen at.
 
         A control mode the owner gave no minimum is someone else's choice, not a fault.
+        ``stored_low`` says that the setpoint stored before the write is below it.
         """
         now = failed.operation
         if now is None and failed.outcome is WriteOutcome.REJECTED:
@@ -294,7 +298,10 @@ class PumpWriter:
             low = failed.outcome is WriteOutcome.UNKNOWN
         else:
             minimum = self._permissions.modes.get(now.control_mode)
-            low = minimum is not None and _is_low(now.setpoint, minimum)
+            if now.control_mode in CURVE_MODES and now.setpoint is not None:
+                low = minimum is not None and stored_low  # what it runs at says nothing
+            else:
+                low = minimum is not None and _is_low(now.setpoint, minimum)
         failed.may_be_below_minimum = failed.may_be_below_minimum or low
         return failed
 
@@ -321,9 +328,11 @@ class PumpWriter:
             if not (changed_mode and stored_low) or err.outcome is WriteOutcome.REJECTED:
                 raise
             raise await self._switch_back(err, mode, before) from err
-        running = None if result.operation is None else result.operation.setpoint
+        taken = [objects.read_f32(result.data, 2)]
+        if mode not in CURVE_MODES:
+            taken.append(None if result.operation is None else result.operation.setpoint)
         try:
-            for setpoint in (objects.read_f32(result.data, 2), running):
+            for setpoint in taken:
                 _at_least(setpoint, minimum, f"the setpoint the pump took for control mode {mode}")
         except WriteRefused as err:
             low = WriteFailed(WriteOutcome.ADJUSTED, str(err), result.operation)
@@ -697,11 +706,11 @@ class PumpWriter:
             return stored, await self._pump.read_operation()
 
         def runs_target(op: OperationState) -> bool:
-            return (
-                op.setpoint is not None
-                and target is not None
-                and math.isclose(op.setpoint, target, rel_tol=_SAME_SETPOINT)
-            )
+            if op.setpoint is None or target is None:
+                return False
+            if mode in CURVE_MODES:
+                return 0 < op.setpoint <= target * (1 + _SAME_SETPOINT)
+            return math.isclose(op.setpoint, target, rel_tol=_SAME_SETPOINT)
 
         def right_mode(op: OperationState) -> bool:
             return op.control_mode == mode and op.operation_mode == before.operation_mode

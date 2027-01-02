@@ -100,7 +100,10 @@ class OperationState:
     operation_mode: int
     control_mode: int
     setpoint: float | None
-    """Wire units: Pa for pressure modes, rpm for constant curve, m³/s for constant flow."""
+    """Wire units: Pa for pressure modes, rpm for constant curve, m³/s for constant flow.
+
+    In proportional pressure this is where the pump is on its curve now, so it moves with the flow;
+    :meth:`GrundfosPump.read_user_setpoint` gives the setpoint that was chosen."""
 
     @property
     def setpoint_display(self) -> tuple[float, str] | None:

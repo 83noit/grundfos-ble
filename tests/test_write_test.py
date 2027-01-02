@@ -797,3 +797,13 @@ def test_ctrl_c_at_the_prompt_ends_the_command() -> None:
         assert process.communicate(timeout=5)[0] == "stopped\n"
     os.close(master)
     os.close(slave)
+
+
+@pytest.mark.parametrize("mode", [1, 2])
+async def test_proportional_pressure_passes_while_it_runs_on_its_curve(sim, run, mode) -> None:
+    sim.on_curve = 0.47
+    sim.put("86/10", sim.data("86/10")[:2] + bytes((mode,)) + sim.data("86/10")[3:])
+    sim._run()
+    before = state(sim)
+    assert await run.test(), run.text
+    assert state(sim) == before

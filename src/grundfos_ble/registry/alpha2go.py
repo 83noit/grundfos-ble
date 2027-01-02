@@ -90,6 +90,13 @@ PRESSURE_MODES = frozenset(
 )
 SPEED_MODES = frozenset({ControlMode.CONSTANT_CURVE})
 FLOW_MODES = frozenset({ControlMode.CONSTANT_FLOW, ControlMode.FLOWADAPT})
+CURVE_MODES = frozenset({ControlMode.PROPORTIONAL_PRESSURE})
+"""Modes whose running setpoint (86/8) is a point on a curve that follows the flow.
+
+It is at most the stored setpoint, which is the curve's top, and about half of it at low flow:
+an ALPHA HWR 15-29 held 28000 Pa and ran at 12957 to 13656 Pa (write test of 2027-01-02), an
+ALPHA3 25-60 held 29412 Pa and ran at 17364 Pa (write test of 2026-12-30). An ALPHA2 GO near the
+top of its curve showed the stored value. So only the stored setpoint says what was asked."""
 
 
 class OperationMode(IntEnum):

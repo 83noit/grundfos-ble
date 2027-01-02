@@ -1264,3 +1264,47 @@ async def test_autonight_can_be_switched_off_while_it_is_in_charge(sim, pump) ->
     sim.put("90/8", b"\x01")
     _set_running(sim, source=104)
     assert (await pump.set_autonight(False)).outcome is WriteOutcome.APPLIED
+
+
+# --- Proportional pressure runs at a point on its curve -------------------------------------------
+
+
+@pytest.mark.parametrize("profile", [ALPHA2_GO, ALPHA3, ALPHA_HWR], ids=lambda p: p.name)
+async def test_a_proportional_setpoint_is_judged_by_what_is_stored(sim, profile) -> None:
+    # An ALPHA HWR stored 29250 Pa and ran at 13677 (write test of 2027-01-02).
+    sim.on_curve = 0.4676
+    permissions = replace(ALL, modes={**ALL.modes, PP: 28000.0})
+    pump = GrundfosPump(sim, profile, permissions=permissions)
+    result = await pump.set_setpoint(PP, 29250.0)
+    assert result.outcome is WriteOutcome.APPLIED
+    assert read_f32(sim.data("86/18"), 2) == 29250.0
+    assert result.operation.control_mode == PP
+    assert result.operation.setpoint < 28000.0
+    assert sim.data("86/10")[2] == PP  # it did not go back to the mode before
+
+
+async def test_a_clamped_proportional_setpoint_below_the_minimum_is_still_caught(sim) -> None:
+    sim.on_curve = 0.5
+    sim.alter["86/18"] = lambda data: data[:2] + encode_f32(20000.0) + data[6:]
+    permissions = replace(ALL, modes={**ALL.modes, PP: 28000.0})
+    pump = GrundfosPump(sim, ALPHA2_GO, permissions=permissions)
+    with pytest.raises(WriteFailed, match="below the minimum") as failed:
+        await pump.set_setpoint(PP, 29250.0)
+    assert failed.value.outcome is WriteOutcome.ADJUSTED
+    assert sim.data("86/10")[2] == CC
+
+
+@pytest.mark.parametrize(("stored", "low"), [(20000.0, True), (30000.0, False)])
+async def test_a_refused_proportional_setpoint_is_low_only_if_the_stored_one_is(
+    sim, stored, low
+) -> None:
+    sim.on_curve = 0.5
+    sim.put("86/10", sim.data("86/10")[:2] + bytes((PP,)) + sim.data("86/10")[3:])
+    sim.put("86/18", sim.data("86/18")[:2] + encode_f32(stored) + sim.data("86/18")[6:])
+    sim._run()
+    sim.refuse["86/18"] = 3
+    permissions = replace(ALL, modes={**ALL.modes, PP: 28000.0})
+    pump = GrundfosPump(sim, ALPHA2_GO, permissions=permissions)
+    with pytest.raises(WriteFailed) as failed:
+        await pump.set_setpoint(PP, 31000.0)
+    assert failed.value.may_be_below_minimum is low

@@ -7,6 +7,14 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
+### Fixed
+
+- Changing the proportional-pressure setpoint reported "below the minimum allowed" and went back to
+  the control mode before, though the pump had taken it. In this mode the pump runs at a point on a
+  curve that follows the flow, so the change is now judged by the setpoint the pump stores. An
+  ALPHA HWR showed it, and an ALPHA3 reads the same way.
+- `write-test` no longer refuses a pump that runs proportional pressure at low flow.
+
 ## [0.9.0b2] - 2026-12-30
 
 Beta. The library can now change an ALPHA3's settings too, and only the ones you allow. By default
