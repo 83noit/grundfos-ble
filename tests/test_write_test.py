@@ -22,7 +22,15 @@ from grundfos_ble.pump import Faults, GrundfosPump
 from grundfos_ble.registry import alpha2go
 from grundfos_ble.registry.base import Controls
 from grundfos_ble.testing import FIXTURES, SimulatedPump, load_fixture
-from grundfos_ble.write_test import CONSENT, Snapshot, restore, run_write_test, save, saved_settings
+from grundfos_ble.write_test import (
+    CONSENT,
+    Snapshot,
+    WriteTest,
+    restore,
+    run_write_test,
+    save,
+    saved_settings,
+)
 
 ADDRESS = "AA:BB:CC:DD:EE:FF"
 WATCHED = ("86/8", "86/14", "86/16", "86/18", "86/40", "86/600", "86/601", "90/8")
@@ -807,3 +815,33 @@ async def test_proportional_pressure_passes_while_it_runs_on_its_curve(sim, run,
     before = state(sim)
     assert await run.test(), run.text
     assert state(sim) == before
+
+
+def _limited(sim: SimulatedPump) -> None:
+    raw = sim.data("86/600")
+    sim.put("86/600", raw[:1] + b"\x01" + raw[2:])
+
+
+async def test_a_limiter_lost_at_every_mode_change_comes_back_and_is_reported(sim, run) -> None:
+    alpha_hwr(sim)
+    _limited(sim)
+    sim.mode_drops_limiters = True
+    before = state(sim)
+    assert await run.test(), run.text
+    assert state(sim) == before
+    assert "it switched the max flow limiter off; on again" in run.text
+
+
+async def test_a_limiter_lost_later_fails_the_step(sim, run, monkeypatch) -> None:
+    _limited(sim)
+    held = sim.data("86/600")
+    readings = WriteTest._readings
+
+    async def lose(self: WriteTest) -> None:
+        sim.put("86/600", held[:1] + b"\x00" + held[2:])
+        await readings(self)
+
+    monkeypatch.setattr(WriteTest, "_readings", lose)
+    assert not await run.test()
+    assert "max flow limiter is off, it was on" in run.text
+    assert sim.data("86/600") == held  # put back at the end

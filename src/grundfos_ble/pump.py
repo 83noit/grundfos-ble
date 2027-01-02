@@ -484,6 +484,11 @@ class GrundfosPump:
         when its stored setpoint is past a flow limiter that is on. ``force`` sends the
         write even when the pump already runs ``mode``.
 
+        If the change switches off a flow limiter that was on, as an ALPHA HWR did, it is switched
+        on again, and a cancellation waits for that. This needs no permission. The result's
+        ``limiters_restored`` names it, and ``flow_limiter_may_be_off`` of :class:`WriteFailed`
+        says that it may have been lost.
+
         Raises :class:`WriteRefused` when nothing was sent and :class:`WriteFailed` otherwise.
         """
         self._refuse_writes()
@@ -504,7 +509,8 @@ class GrundfosPump:
         range the pump reports, at or above the mode's minimum in :attr:`permissions`, and a
         constant-flow setpoint inside the flow limiters that are
         on. In the other modes a limiter can't be compared with the setpoint; the pump applies it
-        by itself. ``force`` sends the write even when nothing would change.
+        by itself. ``force`` sends the write even when nothing would change. Flow limiters that
+        are on stay on, as with :meth:`set_control_mode`.
 
         ``only_if_running`` refuses the write when the pump runs another mode, instead of selecting
         ``mode``. Use it when your idea of the running mode may be old: someone may have chosen

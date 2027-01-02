@@ -259,6 +259,8 @@ class SimulatedPump:
     """Refuse every new connection."""
     run_at: float | None = None
     """Run at this setpoint whatever is stored, as an active flow limiter does."""
+    mode_drops_limiters: bool = False
+    """Switch the flow limiters off at every control-mode request, as an ALPHA HWR may."""
     on_curve: float = 1.0
     """The share of a proportional-pressure setpoint it runs at, less than 1 at low flow."""
     busy_reads: int = 0
@@ -448,6 +450,10 @@ class SimulatedPump:
             if self.lag:
                 self._stale, self._stale_reads = dict(self.objects), self.lag
             self.put(ref, self.alter.get(ref, bytes)(data))
+            if ref == MODE_REQUEST and self.mode_drops_limiters:
+                for limiter in ("86/600", "86/601"):
+                    held = self.data(limiter)
+                    self.put(limiter, held[:1] + b"\x00" + held[2:])
             if ref == "90/8" and not self.data(ref)[0] and self.data(RUNNING)[0] == NIGHT:
                 self._night_left = self.night_lingers
             self._run()

@@ -170,12 +170,14 @@ class WriteRefused(GrundfosError):
 class WriteFailed(GrundfosError):
     """A write was sent and did not end as asked, or could not be confirmed.
 
-    ``outcome`` says which: REJECTED (nothing changed), PARTIAL (the control mode changed, the
-    setpoint did not), ADJUSTED (the pump took a setpoint below the owner's minimum) or UNKNOWN
-    (read the pump before trying again). ``operation`` is the last state read from the pump, when
-    there is one. ``may_be_below_minimum`` is True when a setpoint or control mode write may have
-    left the pump running below the owner's minimum: warn the owner, and read the pump to see when
-    that is over.
+    ``outcome`` says which: REJECTED (nothing changed), PARTIAL (the control mode changed, but the
+    setpoint did not or a flow limiter was lost), ADJUSTED (the pump took a setpoint below the
+    owner's minimum) or UNKNOWN (read the pump before trying again). ``operation`` is the last state
+    read from the pump, when there is one. ``may_be_below_minimum`` is True when a setpoint or
+    control mode write may have left the pump running below the owner's minimum: warn the owner, and
+    read the pump to see when that is over. ``flow_limiter_may_be_off`` is True when the change of
+    control mode may have switched off a flow limiter that was on, and it could not be confirmed on
+    again.
     """
 
     def __init__(
@@ -185,11 +187,13 @@ class WriteFailed(GrundfosError):
         operation: OperationState | None = None,
         *,
         may_be_below_minimum: bool = False,
+        flow_limiter_may_be_off: bool = False,
     ) -> None:
         super().__init__(message)
         self.outcome = outcome
         self.operation = operation
         self.may_be_below_minimum = may_be_below_minimum
+        self.flow_limiter_may_be_off = flow_limiter_may_be_off
 
     def __reduce__(self) -> tuple[Any, ...]:
         """Pickle and copy with every field, not only the message."""

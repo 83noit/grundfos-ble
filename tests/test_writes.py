@@ -1308,3 +1308,106 @@ async def test_a_refused_proportional_setpoint_is_low_only_if_the_stored_one_is(
     with pytest.raises(WriteFailed) as failed:
         await pump.set_setpoint(PP, 31000.0)
     assert failed.value.may_be_below_minimum is low
+
+
+# --- A change of control mode can switch the flow limiters off ------------------------------------
+
+
+@pytest.fixture
+def limited(sim: SimulatedPump) -> bytes:
+    """Its maximum flow limiter is on, and every mode request switches it off."""
+    raw = sim.data("86/600")
+    on = raw[:1] + b"\x01" + raw[2:]
+    sim.put("86/600", on)
+    sim.mode_drops_limiters = True
+    return on
+
+
+@pytest.mark.parametrize(
+    "change",
+    [lambda p: p.set_control_mode(CP), lambda p: p.set_setpoint(CP, 24510.0)],
+    ids=["mode", "setpoint"],
+)
+async def test_a_limiter_the_mode_change_switched_off_is_put_back(sim, limited, change) -> None:
+    # No permission for the limiters: it only stays as its owner set it.
+    pump = GrundfosPump(sim, ALPHA_HWR, permissions=replace(ALL, flow_limiters=False))
+    result = await change(pump)
+    assert result.outcome is WriteOutcome.APPLIED
+    assert result.limiters_restored == ("max",)
+    assert sim.data("86/600") == limited
+    assert sim.sets[-1] == ("86/600", limited)
+    assert "86/601" not in [ref for ref, _ in sim.sets]  # that one was off
+
+
+async def test_a_limiter_that_stays_on_is_not_written(sim, pump, limited) -> None:
+    sim.mode_drops_limiters = False
+    result = await pump.set_control_mode(CP)
+    assert result.limiters_restored == ()
+    assert [ref for ref, _ in sim.sets] == ["86/10"]
+
+
+async def test_a_limiter_that_cannot_be_put_back_is_reported(sim, pump, limited) -> None:
+    sim.refuse["86/600"] = 3
+    with pytest.raises(WriteFailed, match="flow limiter") as failed:
+        await pump.set_control_mode(CP)
+    assert failed.value.outcome is WriteOutcome.PARTIAL
+    assert failed.value.flow_limiter_may_be_off
+    assert failed.value.operation.control_mode == CP
+    assert pickle.loads(pickle.dumps(failed.value)).flow_limiter_may_be_off
+
+
+async def test_a_limiter_that_does_not_come_back_as_it_was_is_reported(sim, pump, limited) -> None:
+    sim.alter["86/600"] = lambda data: data[:2] + encode_f32(0.5 * M3H) + data[6:]
+    with pytest.raises(WriteFailed) as failed:
+        await pump.set_control_mode(CP)
+    assert failed.value.flow_limiter_may_be_off
+
+
+async def test_a_limiter_somebody_changed_meanwhile_is_left_alone(sim, pump, limited) -> None:
+    other = limited[:1] + b"\x00" + encode_f32(1.5 * M3H) + limited[6:]
+
+    def panel(data: bytes) -> bytes:
+        sim.put("86/600", other)
+        return data
+
+    sim.mode_drops_limiters = False
+    sim.alter["86/10"] = panel
+    with pytest.raises(WriteFailed) as failed:
+        await pump.set_control_mode(CP)
+    assert failed.value.flow_limiter_may_be_off
+    assert sim.data("86/600") == other
+
+
+async def test_a_failed_setpoint_still_puts_the_limiter_back(sim, pump, limited) -> None:
+    sim.refuse["86/16"] = 3
+    with pytest.raises(WriteFailed) as failed:
+        await pump.set_setpoint(CP, 24510.0)
+    assert failed.value.outcome is WriteOutcome.PARTIAL
+    assert not failed.value.flow_limiter_may_be_off
+    assert sim.data("86/600") == limited
+
+
+async def test_a_lost_link_leaves_the_limiter_in_doubt(sim, pump, limited) -> None:
+    sim.lose_reply.add("86/10")
+    sim.unreachable = True
+    with pytest.raises(WriteFailed) as failed:
+        await pump.set_control_mode(CP)
+    assert failed.value.outcome is WriteOutcome.UNKNOWN
+    assert failed.value.flow_limiter_may_be_off
+
+
+async def test_a_cancelled_mode_change_still_puts_the_limiter_back(sim, pump, limited) -> None:
+    started = asyncio.Event()
+
+    def note(data: bytes) -> bytes:
+        started.set()
+        return data
+
+    sim.alter["86/10"] = note
+    sim.lag = 3  # so that the change is still being confirmed when it is cancelled
+    task = asyncio.create_task(pump.set_control_mode(CP))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert sim.data("86/600") == limited

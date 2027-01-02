@@ -519,6 +519,7 @@ class WriteTest:
                 if step.hold:
                     await asyncio.sleep(HOLD_SECONDS)
                     await self._readings()
+                    await self._check_limiters(step)
         except Exception as err:
             self._note(
                 StepResult(
@@ -684,6 +685,8 @@ class WriteTest:
             if result.outcome is WriteOutcome.ADJUSTED and result.operation is not None:
                 op = result.operation
                 text += f": it runs control mode {op.control_mode} at {op.setpoint}"
+            for name in result.limiters_restored:
+                text += f" (it switched the {name} flow limiter off; on again)"
             shared = text
         except (WriteRefused, NotSupported) as err:
             ok, text = False, f"not sent: {err}"
@@ -719,6 +722,14 @@ class WriteTest:
             if value is not None
         )
         self.say(f"         {', '.join(shown)}")
+
+    async def _check_limiters(self, step: Step) -> None:
+        """Fail a step that left a flow limiter off that was on before the test."""
+        self.recorder.label = "flow limiters"
+        for name in _limiters_on(self.before):
+            if not (await self.pump.get_object(self.pump.spec(f"{name}_flow_limiter"))).data[1]:
+                text = f"{name} flow limiter is off, it was on"
+                self._note(StepResult(f"after {step.label}", False, text, text))
 
     async def _link_up(self) -> None:
         if not self.pump.transport.is_connected:
