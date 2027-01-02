@@ -7,6 +7,13 @@ the API or change defaults; a patch release only fixes bugs.
 
 ## [Unreleased]
 
+Beta. The library can now change an ALPHA HWR's settings too, and only the ones you allow. By default
+nothing is allowed.
+
+### Added
+
+- Changing an ALPHA HWR's control mode, setpoints and flow limiters, and starting and stopping it.
+
 ### Fixed
 
 - Changing the proportional-pressure setpoint reported "below the minimum allowed" and went back to

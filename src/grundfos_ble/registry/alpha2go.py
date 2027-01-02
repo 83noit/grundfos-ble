@@ -754,14 +754,16 @@ ALPHA_HWR_CONTROLS = Controls(
     flow_limiters=True,
     commands=frozenset({Command.START, Command.STOP}),
 )
-"""Not tried by this project yet; from esphome-alpha-hwr's captures and bench measurements.
+"""From esphome-alpha-hwr's captures and bench measurements, and a write test on a 15-29.
+
+The test (2027-01-02) changed the constant-curve, constant-pressure and proportional-pressure
+setpoints and selected the other modes.
 
 Setpoints go to each mode's own object, as the GO app does on this pump: its captured writes of
 86/40 showed at once in what the pump was asked to run (esphome-alpha-hwr#272). Other projects
 use 86/6, which carries the run state too and has started stopped pumps (#45), followed by a write
-of 84/1, which holds the owner's schedule. Neither is needed this way. Nobody has seen
-proportional pressure's object (86/18) written on this pump. Mode requests (86/10), start, stop and
-the maximum flow limiter were measured there; it has no AutoNight."""
+of 84/1, which holds the owner's schedule. Neither is needed this way. Mode requests (86/10),
+start, stop and the maximum flow limiter were measured there; it has no AutoNight."""
 
 ALPHA_HWR = Profile(
     name="ALPHA HWR",
@@ -769,6 +771,8 @@ ALPHA_HWR = Profile(
     type=TYPE_ALPHA_HWR,
     objects=ALPHA2_GO.objects,
     controls=ALPHA_HWR_CONTROLS,
+    writes_enabled=True,
+    start_stop_enabled=True,
     may_rest=True,  # between two temperatures, or outside its weekly schedule
 )
 """The ALPHA HWR (family 52, type 7); an ALPHA 15-58F sold in Canada advertises this identity.

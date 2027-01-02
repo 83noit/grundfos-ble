@@ -1,5 +1,6 @@
 """GrundfosPump against recorded frames via the replay transport."""
 
+from dataclasses import replace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -289,8 +290,9 @@ WRITES = [
 @pytest.mark.parametrize("write", WRITES)
 async def test_a_pump_not_tested_yet_is_not_written_to(write) -> None:
     transport = ReplayTransport([])
+    untested = replace(alpha2go.ALPHA_HWR, writes_enabled=False, start_stop_enabled=False)
     with pytest.raises(NotSupported, match="not enabled in this release"):
-        await write(GrundfosPump(transport, alpha2go.ALPHA_HWR, permissions=EVERYTHING))
+        await write(GrundfosPump(transport, untested, permissions=EVERYTHING))
     assert transport.sent == []
 
 

@@ -15,9 +15,7 @@ data. That should make related Grundfos Bluetooth pumps (SCALA1) easier to add l
 works yet.
 
 **This is an early release.** It reads what the pump is doing and its settings. It can also change
-the settings of an **ALPHA2 GO** or **ALPHA3**, but only the ones you allow; by default it changes
-nothing. On an ALPHA HWR it only reads until an owner's
-[write test](#testing-writes-on-your-pump) has passed on that model.
+their settings, but only the ones you allow; by default it changes nothing.
 
 It was written for the Home Assistant integration
 [ha-grundfos-ble](https://github.com/83noit/ha-grundfos-ble), but it doesn't need Home
@@ -194,10 +192,7 @@ where each item comes from, is in
 
 ## Known limitations
 
-**Writing is only switched on for the ALPHA2 GO and the ALPHA3.** The write methods of the ALPHA HWR raise
-`NotSupported` until an owner's [write test](#testing-writes-on-your-pump) passes. Starting and stopping are switched on separately, for the
-same two pumps so far. A pump only takes the changes you allow, so upgrading never starts
-writes by itself:
+**A pump only takes the changes you allow**, so upgrading never starts writes by itself:
 
     pump = GrundfosPump(
         transport,
@@ -225,6 +220,10 @@ How the write methods behave:
 - A constant-flow setpoint past a flow limiter that is on is refused, and so is switching to
   constant flow with such a setpoint stored. Pressure and speed setpoints can't be compared with a
   flow limit; the pump applies its limiter by itself.
+- If a change of control mode switches off a flow limiter that was on, as an ALPHA HWR has done, the
+  library switches it on again. `WriteFailed.flow_limiter_may_be_off` says when it couldn't.
+- In proportional pressure the pump runs at a point on a curve that follows the flow, so
+  `read_operation()` gives less than the setpoint. `read_user_setpoint()` gives the setpoint.
 - **A stopped pump stays stopped, even after a power cut** (measured on an ALPHA2 GO, 75 s without
   power). Don't stop it this way if a relay or thermostat powers it when circulation is needed: it
   would have power and not turn. `start()` or a button on its panel starts it again.

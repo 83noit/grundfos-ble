@@ -26,10 +26,8 @@ from grundfos_ble.registry import alpha2go
 from grundfos_ble.registry.alpha2go import (
     ALPHA2_GO,
     ALPHA3,
+    ALPHA_HWR,
     ControlMode,
-)
-from grundfos_ble.registry.alpha2go import (
-    ALPHA_HWR as ALPHA_HWR_OFF,
 )
 from grundfos_ble.registry.base import Controls, Verified
 from grundfos_ble.testing import FIXTURES, SimulatedPump, load_fixture
@@ -46,8 +44,8 @@ from .conftest import GO_SET_AUTONIGHT_ON, GO_SET_CP_SETPOINT_2_5M
 CP, PP = ControlMode.CONSTANT_PRESSURE, ControlMode.PROPORTIONAL_PRESSURE
 CC, CF = ControlMode.CONSTANT_CURVE, ControlMode.CONSTANT_FLOW
 M3H = 1 / 3600
-# As a release would once an owner's test has passed.
-ALPHA_HWR = replace(ALPHA_HWR_OFF, writes_enabled=True, start_stop_enabled=True)
+# As a pump nobody has tested yet.
+ALPHA_HWR_OFF = replace(ALPHA_HWR, writes_enabled=False, start_stop_enabled=False)
 ADAPT = (ControlMode.CP_AUTOADAPT, ControlMode.PP_AUTOADAPT, ControlMode.AUTOADAPT_COMBINED)
 ALL = WritePermissions(
     modes={CP: 1.0, PP: 1.0, CC: 1.0, CF: 1e-9, **dict.fromkeys(ADAPT)},
@@ -812,9 +810,10 @@ async def test_an_alpha_hwr_setpoint_goes_to_its_own_object_only(sim) -> None:
     assert sim.sets == []
 
 
-def test_only_pumps_whose_write_test_passed_are_written_to() -> None:
-    assert {p.name for p in alpha2go.PROFILES if p.writes_enabled} == {"ALPHA2 GO", "ALPHA3"}
-    assert {p.name for p in alpha2go.PROFILES if p.start_stop_enabled} == {"ALPHA2 GO", "ALPHA3"}
+def test_which_pumps_are_written_to() -> None:
+    names = {"ALPHA2 GO", "ALPHA3", "ALPHA HWR"}
+    assert {p.name for p in alpha2go.PROFILES if p.writes_enabled} == names
+    assert {p.name for p in alpha2go.PROFILES if p.start_stop_enabled} == names
 
 
 async def test_settings_can_be_switched_on_without_start_and_stop(sim) -> None:
@@ -1232,11 +1231,12 @@ async def test_putting_back_from_such_a_mode_says_when_it_may_run_low(low) -> No
     assert err.value.may_be_below_minimum
 
 
-async def test_a_pump_is_not_written_to_before_it_is_identified(sim) -> None:
+async def test_a_pump_is_not_written_to_before_it_is_identified(sim, monkeypatch) -> None:
+    monkeypatch.setattr(alpha2go, "PROFILES", (ALPHA2_GO, ALPHA_HWR_OFF))
     pump = GrundfosPump(sim, permissions=ALL)
     with pytest.raises(WriteRefused, match="read_identity"):
         await pump.stop()
-    sim.type = 7  # an ALPHA HWR, which this release does not write to
+    sim.type = 7  # a pump that is not written to
     await pump.read_identity(strings=False)
     with pytest.raises(NotSupported):
         await pump.stop()
